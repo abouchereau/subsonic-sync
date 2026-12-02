@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self';">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MusicSync</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand"><div class="brand-mark">♫</div><div><strong>MusicSync</strong><small>Votre musique, partout</small></div></div>
+      <div class="side-label">BIBLIOTHÈQUE</div>
+      <button class="nav-item active" id="nav-all"><span>▦</span> Tous les albums <b id="album-count">—</b></button>
+      <button class="nav-item" id="nav-artists"><span>♬</span> Artistes</button>
+      <div class="side-divider"></div>
+      <div class="side-label">CONNEXION</div>
+      <div class="connection-card">
+        <div class="status-line"><span class="status-dot" id="status-dot"></span><strong id="connection-label">Non connecté</strong></div>
+        <small id="server-label">Configurez votre serveur</small>
+        <button class="subtle-button" id="connection-action">Connecter un serveur</button>
+      </div>
+      <div class="sidebar-bottom">
+        <div class="mini-note">MUSICSYNC <span>V1.0</span></div>
+        <small>La synchronisation SD arrivera dans une prochaine version.</small>
+      </div>
+    </aside>
+
+    <main class="main-content">
+      <header class="topbar">
+        <div><div class="eyebrow">VOTRE COLLECTION</div><h1 id="page-title">Tous les albums</h1></div>
+        <div class="top-actions">
+          <label class="search-box"><span>⌕</span><input id="search-input" type="search" placeholder="Rechercher un artiste, un album, un titre…" autocomplete="off"><kbd>⌘ K</kbd></label>
+          <button class="avatar" id="settings-button" title="Connexion">⚙</button>
+        </div>
+      </header>
+
+      <section class="welcome" id="welcome-panel">
+        <div class="welcome-orb">♫</div>
+        <div class="welcome-copy"><span class="eyebrow">BIENVENUE DANS MUSICSYNC</span><h2>Votre collection musicale,<br>en un seul endroit.</h2><p>Connectez-vous à votre serveur Subsonic pour explorer vos albums et leurs pochettes.</p><button class="primary-button" id="welcome-connect">Connecter Subsonic <span>→</span></button></div>
+        <div class="welcome-art"><div class="art-card art-one">♫</div><div class="art-card art-two">♪</div><div class="art-card art-three">♬</div></div>
+      </section>
+
+      <section id="library-panel" class="library-panel hidden">
+        <div class="library-toolbar">
+          <div class="results-label" id="results-label">Albums</div>
+          <div class="view-tools"><span id="filter-label">Toute la bibliothèque</span><button class="sort-button" id="sort-button">A → Z <span>⌄</span></button></div>
+        </div>
+        <div id="artist-strip" class="artist-strip hidden"></div>
+        <div id="album-grid" class="album-grid"></div>
+        <div id="empty-state" class="empty-state hidden"><div>⌕</div><h3>Aucun résultat</h3><p>Essayez un autre terme de recherche.</p></div>
+      </section>
+      <div class="statusbar"><span id="status-message">Prêt</span><span id="status-right">En attente de connexion</span></div>
+    </main>
+  </div>
+
+  <div class="modal-backdrop hidden" id="connect-modal">
+    <section class="modal connect-modal">
+      <button class="modal-close" data-close="connect-modal">×</button>
+      <div class="modal-icon">♫</div><span class="eyebrow">CONFIGURATION</span><h2>Connexion à Subsonic</h2><p class="modal-intro">Renseignez les informations de votre serveur musical. Elles restent dans la mémoire de l'application pendant cette session.</p>
+      <form id="connect-form">
+        <label>Adresse du serveur<input id="server-url" type="url" placeholder="https://musique.exemple.fr" required></label>
+        <label>Nom d'utilisateur<input id="server-user" type="text" placeholder="Votre identifiant" required></label>
+        <label>Mot de passe<input id="server-password" type="password" placeholder="Votre mot de passe" required></label>
+        <div class="form-error hidden" id="form-error"></div>
+        <button class="primary-button full-button" type="submit" id="connect-submit">Se connecter <span>→</span></button>
+      </form>
+      <div class="security-note">🔒 Authentification par jeton Subsonic. Le mot de passe n'est pas enregistré sur le disque.</div>
+    </section>
+  </div>
+
+  <div class="modal-backdrop hidden" id="album-modal">
+    <section class="modal album-modal">
+      <button class="modal-close" data-close="album-modal">×</button>
+      <div id="album-detail"></div>
+    </section>
+  </div>
+  <script src="renderer.js"></script>
+</body>
+</html>
