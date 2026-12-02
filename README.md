@@ -29,7 +29,7 @@ Si Subsonic est installé dans un sous-chemin, saisir l'URL complète de ce sous
 - Détail d'un album et liste de ses morceaux
 
 ## Sécurité et limites
-- Le mot de passe est conservé uniquement en mémoire pendant l'exécution ; il n'est pas écrit dans un fichier de configuration.
+- Après une connexion réussie, les identifiants sont enregistrés chiffrés via le stockage sécurisé du système et restaurés automatiquement au prochain lancement. Si ce stockage sécurisé n'est pas disponible, ils ne sont pas enregistrés.
 - Les appels Subsonic sont effectués dans le processus principal Electron. Le renderer n'a pas accès au mot de passe ni à Node.js.
 - Utiliser de préférence HTTPS lorsque le serveur est accessible sur un réseau.
 - Cette V1 n'analyse pas encore la carte SD et ne copie/supprime aucun fichier.

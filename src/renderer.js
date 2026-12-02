@@ -3,7 +3,7 @@ let albums = [];
 let visibleAlbums = [];
 let coverCache = new Map();
 let selectedArtist = null;
-let sortAscending = true;
+let sortMode = "random";
 let searchTimer = null;
 let searchAlbumIds = null;
 let connected = false;
@@ -14,6 +14,19 @@ function setStatus(message, right = "") {
 }
 function showModal(id) { $(id).classList.remove("hidden"); }
 function closeModal(id) { $(id).classList.add("hidden"); }
+
+async function finishConnection(info) {
+  connected = true;
+  $("status-dot").classList.add("online");
+  $("connection-label").textContent = "Connecté";
+  $("server-label").textContent = `${info.server} · ${info.version}`;
+  $("connection-action").textContent = "Changer de serveur";
+  closeModal("connect-modal");
+  $("welcome-panel").classList.add("hidden");
+  $("library-panel").classList.remove("hidden");
+  setStatus("Connexion réussie", "Chargement de la bibliothèque…");
+  await loadAlbums();
+}
 
 document.querySelectorAll("[data-close]").forEach(button => {
   button.addEventListener("click", () => closeModal(button.dataset.close));
@@ -38,16 +51,7 @@ $("connect-form").addEventListener("submit", async event => {
       username: $("server-user").value,
       password: $("server-password").value
     });
-    connected = true;
-    $("status-dot").classList.add("online");
-    $("connection-label").textContent = "Connecté";
-    $("server-label").textContent = `${info.server} · ${info.version}`;
-    $("connection-action").textContent = "Changer de serveur";
-    closeModal("connect-modal");
-    $("welcome-panel").classList.add("hidden");
-    $("library-panel").classList.remove("hidden");
-    setStatus("Connexion réussie", "Chargement de la bibliothèque…");
-    await loadAlbums();
+    await finishConnection(info);
   } catch (err) {
     error.textContent = err.message || "Impossible de se connecter.";
     error.classList.remove("hidden");
@@ -57,12 +61,18 @@ $("connect-form").addEventListener("submit", async event => {
   }
 });
 
+window.musicSync.restore().then(info => {
+  if (info) return finishConnection(info);
+}).catch(() => {});
+
 async function loadAlbums() {
   setStatus("Récupération des albums…", "Subsonic");
   $("album-grid").innerHTML = '<div class="loading">Chargement de votre collection…</div>';
   try {
     albums = await window.musicSync.getAlbums();
-    albums.sort((a,b) => albumSortName(a).localeCompare(albumSortName(b), "fr", {sensitivity:"base"}));
+    shuffleAlbums(albums);
+    sortMode = "random";
+    $("sort-button").innerHTML = 'Aléatoire <span>⌄</span>';
     $("album-count").textContent = albums.length.toLocaleString("fr-FR");
     $("results-label").textContent = `${albums.length.toLocaleString("fr-FR")} albums`;
     $("filter-label").textContent = "Toute la bibliothèque";
@@ -79,6 +89,30 @@ async function loadAlbums() {
 
 function albumSortName(album) {
   return `${album.name || album.title || ""} ${album.artist || ""}`;
+}
+function shuffleAlbums(items) {
+  for (let i = items.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [items[i], items[j]] = [items[j], items[i]];
+  }
+}
+function sortAlbums(mode) {
+  sortMode = mode;
+  if (mode === "alphabetical") {
+    albums.sort((a, b) => albumSortName(a).localeCompare(albumSortName(b), "fr", { sensitivity: "base" }));
+    $("sort-button").innerHTML = 'A → Z <span>⌄</span>';
+  } else if (mode === "added") {
+    albums.sort((a, b) => {
+      const aDate = Date.parse(a.created || "") || 0;
+      const bDate = Date.parse(b.created || "") || 0;
+      return bDate - aDate || albumSortName(a).localeCompare(albumSortName(b), "fr", { sensitivity: "base" });
+    });
+    $("sort-button").innerHTML = 'Ajout récent <span>⌄</span>';
+  } else {
+    shuffleAlbums(albums);
+    $("sort-button").innerHTML = 'Aléatoire <span>⌄</span>';
+  }
+  renderAlbums();
 }
 function artistsList() {
   return [...new Set(albums.map(a => a.artist).filter(Boolean))]
@@ -230,10 +264,8 @@ $("nav-artists").addEventListener("click", () => {
   renderAlbums();
 });
 $("sort-button").addEventListener("click", () => {
-  sortAscending = !sortAscending;
-  albums.reverse();
-  $("sort-button").innerHTML = sortAscending ? 'A → Z <span>⌄</span>' : 'Z → A <span>⌄</span>';
-  renderAlbums();
+  const nextMode = { random: "alphabetical", alphabetical: "added", added: "random" }[sortMode];
+  sortAlbums(nextMode);
 });
 
 function formatDuration(seconds) {

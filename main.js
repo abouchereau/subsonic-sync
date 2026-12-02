@@ -1,9 +1,56 @@
-const { app, BrowserWindow, ipcMain } = require("electron");
+const { app, BrowserWindow, ipcMain, safeStorage } = require("electron");
 const path = require("node:path");
 const crypto = require("node:crypto");
+const fs = require("node:fs/promises");
 
 let mainWindow;
 let session = null;
+
+const credentialsPath = () => path.join(app.getPath("userData"), "server-credentials.json");
+
+async function saveCredentials(credentials) {
+  if (!safeStorage.isEncryptionAvailable()) return;
+  const backend = safeStorage.getSelectedStorageBackend?.();
+  if (backend === "basic_text") return;
+  const encrypted = safeStorage.encryptString(JSON.stringify(credentials)).toString("base64");
+  await fs.writeFile(credentialsPath(), JSON.stringify({ encrypted }), { mode: 0o600 });
+  await fs.chmod(credentialsPath(), 0o600);
+}
+
+async function readCredentials() {
+  if (!safeStorage.isEncryptionAvailable()) return null;
+  const backend = safeStorage.getSelectedStorageBackend?.();
+  if (backend === "basic_text") return null;
+  try {
+    const saved = JSON.parse(await fs.readFile(credentialsPath(), "utf8"));
+    return JSON.parse(safeStorage.decryptString(Buffer.from(saved.encrypted, "base64")));
+  } catch {
+    return null;
+  }
+}
+
+async function connect(credentials) {
+  const rawUrl = String(credentials.url || "").trim().replace(/\/+$/, "");
+  const username = String(credentials.username || "").trim();
+  const password = String(credentials.password || "");
+  if (!rawUrl || !username || !password) {
+    throw new Error("Adresse du serveur, utilisateur et mot de passe sont obligatoires.");
+  }
+  let parsed;
+  try { parsed = new URL(rawUrl); } catch { throw new Error("Adresse du serveur invalide."); }
+  if (!["http:", "https:"].includes(parsed.protocol)) {
+    throw new Error("L'adresse doit commencer par http:// ou https://.");
+  }
+  session = { url: rawUrl, username, password };
+  try {
+    const result = await apiJson("ping");
+    try { await saveCredentials(session); } catch { /* Connection remains usable if local storage is unavailable. */ }
+    return { connected: true, version: result.serverVersion || "Subsonic", server: parsed.host };
+  } catch (error) {
+    session = null;
+    throw error;
+  }
+}
 
 function createWindow() {
   mainWindow = new BrowserWindow({
@@ -76,30 +123,16 @@ async function apiJson(endpoint, params = {}) {
 }
 
 ipcMain.handle("subsonic:connect", async (_event, credentials) => {
-  const rawUrl = String(credentials.url || "").trim().replace(/\/+$/, "");
-  const username = String(credentials.username || "").trim();
-  const password = String(credentials.password || "");
-  if (!rawUrl || !username || !password) {
-    throw new Error("Adresse du serveur, utilisateur et mot de passe sont obligatoires.");
-  }
+  return connect(credentials);
+});
 
-  let parsed;
-  try { parsed = new URL(rawUrl); } catch { throw new Error("Adresse du serveur invalide."); }
-  if (!["http:", "https:"].includes(parsed.protocol)) {
-    throw new Error("L'adresse doit commencer par http:// ou https://.");
-  }
-
-  session = { url: rawUrl, username, password };
+ipcMain.handle("subsonic:restore", async () => {
+  const credentials = await readCredentials();
+  if (!credentials) return null;
   try {
-    const result = await apiJson("ping");
-    return {
-      connected: true,
-      version: result.serverVersion || "Subsonic",
-      server: parsed.host
-    };
-  } catch (error) {
-    session = null;
-    throw error;
+    return await connect(credentials);
+  } catch {
+    return null;
   }
 });
 
