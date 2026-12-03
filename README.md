@@ -4,6 +4,16 @@
 
 L'application se connecte à votre serveur Subsonic, affiche sa bibliothèque et permet de rechercher puis sélectionner les albums à transférer. Elle analyse également le support choisi pour repérer les albums déjà présents et l'espace disponible. Les albums déjà détectés sont ignorés et aucun fichier audio n'est supprimé. Il est aussi possible de compléter les pochettes d'albums.
 
+## Aperçu de l'application
+
+La bibliothèque permet de parcourir et sélectionner les albums du serveur :
+
+![Bibliothèque SubsonicSync](captures/bibliotheque.png)
+
+La vue du support local affiche les supports détectés, l'espace disponible et les albums présents :
+
+![Support local dans SubsonicSync](captures/support.png)
+
 ## Version et système pris en charge
 
 La version actuelle est **1.0.0**. Les mentions V1, V2 et V3 correspondaient à des étapes de développement ; elles ne désignent pas des versions de l'application à installer.
