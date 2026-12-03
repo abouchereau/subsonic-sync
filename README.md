@@ -1,86 +1,75 @@
-# SubsonicSync V3
+# SubsonicSync
 
-Application Linux de bureau Electron pour explorer une bibliothèque Subsonic.
+**SubsonicSync télécharge des albums depuis un serveur Subsonic et les copie sur un support amovible**, comme une clé USB, une carte SD ou un lecteur MP3. Les fichiers audio sont copiés dans leur format d'origine, sans transcodage, pour pouvoir ensuite écouter sa musique sans connexion au serveur.
 
-## Prérequis
-- Node.js 20 LTS ou plus récent (requis pour construire l’AppImage)
-- npm
-- Un serveur Subsonic accessible depuis la machine
+L'application se connecte à votre serveur Subsonic, affiche sa bibliothèque et permet de rechercher puis sélectionner les albums à transférer. Elle analyse également le support choisi pour repérer les albums déjà présents et l'espace disponible. Les albums déjà détectés sont ignorés et aucun fichier audio n'est supprimé. Il est aussi possible de compléter les pochettes d'albums.
 
-## Installation et lancement
+## Version et système pris en charge
 
-Depuis le dossier du projet :
+La version actuelle est **1.0.0**. Les mentions V1, V2 et V3 correspondaient à des étapes de développement ; elles ne désignent pas des versions de l'application à installer.
+
+SubsonicSync fonctionne actuellement sous **Linux**. Le support de Windows pourra être étudié plus tard.
+
+## Installation
+
+### AppImage (recommandé)
+
+Téléchargez la dernière AppImage depuis la [page des versions de SubsonicSync](https://github.com/abouchereau/subsonic-sync/releases/latest), rendez le fichier exécutable si nécessaire, puis lancez-le. Vous pouvez aussi le faire depuis un terminal :
 
 ```bash
-npm install
+chmod +x SubsonicSync-*.AppImage
+./SubsonicSync-*.AppImage
+```
+
+### Depuis Git
+
+Il faut Node.js 20 ou plus récent et npm. Clonez le dépôt, installez les dépendances et démarrez l'application :
+
+```bash
+git clone https://github.com/abouchereau/subsonic-sync.git
+cd subsonic-sync
+npm ci
 npm start
 ```
 
-## Construire et publier une AppImage
-
-Le build Linux génère une AppImage x64 dans `dist/` :
+Pour construire une AppImage Linux x64 depuis les sources :
 
 ```bash
-npm ci
 npm run build:linux
 ```
 
-Le script vérifie que Node.js 20 ou plus récent est utilisé. Si `node --version` affiche une version antérieure, basculer vers Node.js 20 LTS puis réinstaller les dépendances avec `npm ci` avant de lancer le build. Le build ne publie pas lui-même sur GitHub ; le workflow de release s’en charge après la génération de l’AppImage.
+Le fichier généré se trouve dans `dist/`.
 
-Pour publier une version sur GitHub, pousser un tag de version, par exemple :
+## Connexion au serveur
 
-```bash
-git tag v1.0.0
-git push origin v1.0.0
-```
+Dans l'application, saisissez l'URL de base du serveur (par exemple `https://musique.exemple.fr`), votre nom d'utilisateur et votre mot de passe. Si Subsonic est installé dans un sous-chemin, indiquez l'URL complète, par exemple `https://exemple.fr/subsonic`.
 
-Le workflow GitHub Actions construit alors l’AppImage et la joint à une Release portant ce tag. Le résultat est téléchargeable dans **Releases** sur la page GitHub du dépôt. Le premier lancement peut nécessiter de rendre le fichier téléchargé exécutable depuis les propriétés du fichier, ou avec `chmod +x SubsonicSync-*.AppImage` dans un terminal.
+Après une connexion réussie, les paramètres sont enregistrés chiffrés et restaurés au prochain lancement. Utilisez de préférence HTTPS lorsque le serveur est accessible sur un réseau.
 
-## Connexion
-Dans l'application, saisir l'URL de base du serveur (par exemple `https://musique.exemple.fr`), le nom d'utilisateur et le mot de passe.
+## Transférer des albums
 
-Si Subsonic est installé dans un sous-chemin, saisir l'URL complète de ce sous-chemin, par exemple `https://exemple.fr/subsonic`.
-
-## Fonctionnalités
-- Test de connexion via `ping`
-- Récupération paginée de tous les albums avec `getAlbumList2`
-- Recherche locale des artistes et albums présents dans la bibliothèque chargée
-- Affichage des pochettes via `getCoverArt`
-- Détail d'un album et liste de ses morceaux
-
-## Synchronisation V2
-- Sélection manuelle du dossier du lecteur ou de la carte SD
-- Analyse automatique au démarrage et au changement de dossier
-- Détection des supports amovibles montés au démarrage et en cours d'exécution
-- Analyse récursive des dossiers contenant des fichiers audio
-- Affichage des chemins détectés et du nombre de pistes
-- Repérage indicatif des albums déjà présents par artiste et titre d'album
-- Sélection individuelle des albums, filtre de sélection et estimation de leur taille
-- Comparaison de la sélection avec l'espace disponible
-- Affichage de l'espace total, occupé et libre avec une jauge
-- Copie des albums absents au format d'origine, sans écraser les albums détectés
-- Affichage de la progression, des erreurs et de l'inventaire actualisé après copie
-- Tri alphabétique de l'ordre des entrées FAT depuis la section Support local, via FATSort et PolicyKit
+1. Connectez-vous au serveur Subsonic et parcourez ou recherchez les albums.
+2. Choisissez le dossier du support amovible comme destination.
+3. Sélectionnez les albums à copier et vérifiez l'espace disponible.
+4. Lancez la copie et suivez sa progression et les éventuelles erreurs.
 
 La copie est effectuée album par album dans un dossier temporaire, renommé à la fin du transfert. Si l'application est arrêtée brutalement pendant une copie, ce dossier temporaire peut rester sur le support ; il n'est pas repris automatiquement au lancement suivant.
 
-Dans la section « Support local », le bouton vert « Trier l’ordre de lecture du support » devient actif dès qu'un dossier de destination est choisi. Il démonte temporairement la partition FAT/exFAT sélectionnée, lance le helper protégé par PolicyKit, puis tente de la remonter. La sortie standard et les erreurs des commandes s’affichent en direct et défilent automatiquement. `fatsort`, `pkexec`, `udisksctl`, `findmnt` et un agent PolicyKit doivent être disponibles. L’installation unique du helper sans mot de passe est décrite dans [docs/tri-fat-sans-mot-de-passe.md](docs/tri-fat-sans-mot-de-passe.md), également résumée dans l’aide de l’application.
+Dans l'inventaire du support, vous pouvez sélectionner des albums et choisir **Compléter les pochettes**. L'application conserve un `cover.jpg` existant ; sinon, elle cherche une image intégrée aux pistes puis, si nécessaire, récupère la pochette depuis Subsonic quand le serveur est connecté et que l'album correspondant est chargé. Les fichiers audio ne sont pas modifiés. Cette fonction nécessite FFmpeg pour extraire ou convertir les images.
 
-## Pochettes V3
+## Trier l'ordre des fichiers sur un support FAT
 
-Dans l'inventaire du support, sélectionner un ou plusieurs albums puis choisir « Compléter les pochettes ». L'application conserve un `cover.jpg` existant ; sinon, elle cherche une image intégrée aux pistes et, à défaut, récupère la pochette Subsonic quand l'album correspondant est chargé et que le serveur est connecté. Une seule image est enregistrée par album sous `cover.jpg`. Les fichiers audio ne sont jamais modifiés. L'extraction intégrée et la conversion des images Subsonic nécessitent FFmpeg installé sur le système.
+Dans la section **Support local**, le bouton **Trier l'ordre de lecture du support** trie les entrées FAT/exFAT du dossier de destination. L'opération démonte temporairement la partition, lance le helper protégé par PolicyKit, puis tente de la remonter. Les commandes et sorties requises sont `fatsort`, `pkexec`, `udisksctl`, `findmnt` et un agent PolicyKit. La configuration facultative du helper sans mot de passe est expliquée dans [docs/tri-fat-sans-mot-de-passe.md](docs/tri-fat-sans-mot-de-passe.md).
 
 ## Sécurité et limites
-- Après une connexion réussie, les paramètres sont enregistrés dans `server-credentials.json`, chiffrés avec AES-256-GCM, puis restaurés automatiquement au prochain lancement. La clé aléatoire est stockée séparément avec des permissions limitées au compte courant, sans dépendre du trousseau système.
-- Cette protection est destinée à éviter la lecture directe du fichier d'identifiants. Elle ne protège pas contre un programme ayant déjà accès aux fichiers du compte utilisateur.
-- Les appels Subsonic sont effectués dans le processus principal Electron. Le renderer n'a pas accès au mot de passe ni à Node.js.
-- Utiliser de préférence HTTPS lorsque le serveur est accessible sur un réseau.
-- L'analyse locale reste en lecture seule. La copie ne s'applique qu'aux albums sélectionnés ; les albums déjà présents sont ignorés et aucun fichier n'est supprimé. La complétion des pochettes écrit uniquement un fichier `cover.jpg` dans chaque album sélectionné. Les pistes utilisent l'endpoint Subsonic `download`, qui renvoie les données originales sans transcodage.
-- Les polices variables Manrope et DM Sans sont intégrées localement avec leurs licences SIL OFL ; l'interface ne dépend pas de Google Fonts au démarrage.
-- Les pochettes se chargent à mesure qu'elles approchent de l'écran, avec un maximum de quatre requêtes simultanées.
+
+- Les identifiants sont chiffrés avec AES-256-GCM dans `server-credentials.json`. La clé est stockée séparément avec des permissions limitées au compte courant. Cette protection évite la lecture directe du fichier, mais ne protège pas contre un programme ayant déjà accès aux fichiers de ce compte.
+- Les appels Subsonic sont effectués dans le processus principal Electron ; l'interface n'a accès ni au mot de passe ni à Node.js.
+- L'analyse locale du support reste en lecture seule. La copie concerne uniquement les albums sélectionnés ; les albums déjà présents sont ignorés et aucun fichier n'est supprimé. La complétion des pochettes écrit uniquement un fichier `cover.jpg` dans chaque album sélectionné.
 - Le serveur doit autoriser les connexions depuis la machine Linux.
 
 ## Dépannage
-- Vérifier que l'URL est l'URL de base du service Subsonic, sans `/rest` final.
-- Vérifier que l'API est activée côté serveur et que les identifiants fonctionnent.
-- Si le certificat HTTPS du serveur est invalide, corriger le certificat côté serveur plutôt que de désactiver la validation TLS.
+
+- Vérifiez que l'URL est celle du service Subsonic, sans `/rest` final.
+- Vérifiez que l'API est activée côté serveur et que les identifiants fonctionnent.
+- Si le certificat HTTPS du serveur est invalide, corrigez-le côté serveur plutôt que de désactiver la validation TLS.
