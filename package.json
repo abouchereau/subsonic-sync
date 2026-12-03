@@ -4,9 +4,38 @@
   "description": "Gestionnaire de bibliothèque musicale Subsonic",
   "main": "main.js",
   "scripts": {
-    "start": "electron ."
+    "start": "electron .",
+    "prebuild:linux": "node -e \"if (Number(process.versions.node.split('.')[0]) < 20) { console.error('Le build AppImage nécessite Node.js 20 ou plus récent.'); process.exit(1); }\"",
+    "build:linux": "electron-builder --linux AppImage"
+  },
+  "engines": {
+    "node": ">=20"
   },
   "devDependencies": {
-    "electron": "^36.3.2"
+    "electron": "^36.3.2",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "fr.subsonicsync.app",
+    "productName": "SubsonicSync",
+    "files": [
+      "main.js",
+      "preload.js",
+      "src/**/*",
+      "package.json"
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "linux": {
+      "category": "AudioVideo",
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": ["x64"]
+        }
+      ],
+      "icon": "src/favicon.png"
+    }
   }
 }

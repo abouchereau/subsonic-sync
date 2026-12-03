@@ -3,7 +3,7 @@
 Application Linux de bureau Electron pour explorer une bibliothèque Subsonic.
 
 ## Prérequis
-- Node.js 20 LTS (Node.js 18+ peut fonctionner)
+- Node.js 20 LTS ou plus récent (requis pour construire l’AppImage)
 - npm
 - Un serveur Subsonic accessible depuis la machine
 
@@ -15,6 +15,26 @@ Depuis le dossier du projet :
 npm install
 npm start
 ```
+
+## Construire et publier une AppImage
+
+Le build Linux génère une AppImage x64 dans `dist/` :
+
+```bash
+npm ci
+npm run build:linux
+```
+
+Le script vérifie que Node.js 20 ou plus récent est utilisé. Si `node --version` affiche une version antérieure, basculer vers Node.js 20 LTS puis réinstaller les dépendances avec `npm ci` avant de lancer le build.
+
+Pour publier une version sur GitHub, pousser un tag de version, par exemple :
+
+```bash
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+Le workflow GitHub Actions construit alors l’AppImage et la joint à une Release portant ce tag. Le résultat est téléchargeable dans **Releases** sur la page GitHub du dépôt. Le premier lancement peut nécessiter de rendre le fichier téléchargé exécutable depuis les propriétés du fichier, ou avec `chmod +x SubsonicSync-*.AppImage` dans un terminal.
 
 ## Connexion
 Dans l'application, saisir l'URL de base du serveur (par exemple `https://musique.exemple.fr`), le nom d'utilisateur et le mot de passe.
