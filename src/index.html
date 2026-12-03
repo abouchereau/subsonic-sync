@@ -2,18 +2,20 @@
 <html lang="fr">
 <head>
   <meta charset="UTF-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self';">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; font-src 'self'; script-src 'self';">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>MusicSync</title>
+  <title>SubsonicSync</title>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <div class="app-shell">
     <aside class="sidebar">
-      <div class="brand"><div class="brand-mark">♫</div><div><strong>MusicSync</strong><small>Votre musique, partout</small></div></div>
+      <div class="brand"><div class="brand-mark">♫</div><div><strong>SubsonicSync</strong><small>Votre musique, partout</small></div></div>
       <div class="side-label">BIBLIOTHÈQUE</div>
       <button class="nav-item active" id="nav-all"><span>▦</span> Tous les albums <b id="album-count">—</b></button>
-      <button class="nav-item" id="nav-artists"><span>♬</span> Artistes</button>
+      <div class="side-divider"></div>
+      <div class="side-label">LECTEUR</div>
+      <button class="nav-item" id="nav-device"><span>⇩</span> Support local</button>
       <div class="side-divider"></div>
       <div class="side-label">CONNEXION</div>
       <div class="connection-card">
@@ -22,8 +24,8 @@
         <button class="subtle-button" id="connection-action">Connecter un serveur</button>
       </div>
       <div class="sidebar-bottom">
-        <div class="mini-note">MUSICSYNC <span>V1.0</span></div>
-        <small>La synchronisation SD arrivera dans une prochaine version.</small>
+        <div class="mini-note">SUBSONICSYNC <span>V2 EN COURS</span></div>
+        <small>Analyse et copie des albums sélectionnés.</small>
       </div>
     </aside>
 
@@ -31,25 +33,59 @@
       <header class="topbar">
         <div><div class="eyebrow">VOTRE COLLECTION</div><h1 id="page-title">Tous les albums</h1></div>
         <div class="top-actions">
-          <label class="search-box"><span>⌕</span><input id="search-input" type="search" placeholder="Rechercher un artiste, un album, un titre…" autocomplete="off"><kbd>⌘ K</kbd></label>
+          <label class="search-box" id="search-box"><span>⌕</span><input id="search-input" type="search" placeholder="Rechercher un artiste, un album, un titre…" autocomplete="off"><kbd>⌘ K</kbd></label>
           <button class="avatar" id="settings-button" title="Connexion">⚙</button>
         </div>
       </header>
 
       <section class="welcome" id="welcome-panel">
         <div class="welcome-orb">♫</div>
-        <div class="welcome-copy"><span class="eyebrow">BIENVENUE DANS MUSICSYNC</span><h2>Votre collection musicale,<br>en un seul endroit.</h2><p>Connectez-vous à votre serveur Subsonic pour explorer vos albums et leurs pochettes.</p><button class="primary-button" id="welcome-connect">Connecter Subsonic <span>→</span></button></div>
+        <div class="welcome-copy"><span class="eyebrow">BIENVENUE DANS SUBSONICSYNC</span><h2>Votre collection musicale,<br>en un seul endroit.</h2><p>Connectez-vous à votre serveur Subsonic pour explorer vos albums et leurs pochettes.</p><button class="primary-button" id="welcome-connect">Connecter Subsonic <span>→</span></button></div>
         <div class="welcome-art"><div class="art-card art-one">♫</div><div class="art-card art-two">♪</div><div class="art-card art-three">♬</div></div>
       </section>
 
       <section id="library-panel" class="library-panel hidden">
         <div class="library-toolbar">
           <div class="results-label" id="results-label">Albums</div>
-          <div class="view-tools"><span id="filter-label">Toute la bibliothèque</span><button class="sort-button" id="sort-button">Aléatoire <span>⌄</span></button></div>
+          <div class="view-tools"><button class="selection-filter-button" id="selected-filter-button" aria-pressed="false">Voir la sélection <span id="selected-filter-count">0</span></button><span id="filter-label">Toute la bibliothèque</span><button class="sort-button" id="sort-button">Aléatoire <span>⌄</span></button></div>
         </div>
-        <div id="artist-strip" class="artist-strip hidden"></div>
         <div id="album-grid" class="album-grid"></div>
-        <div id="empty-state" class="empty-state hidden"><div>⌕</div><h3>Aucun résultat</h3><p>Essayez un autre terme de recherche.</p></div>
+        <div id="empty-state" class="empty-state hidden"><div>⌕</div><h3 id="empty-title">Aucun résultat</h3><p id="empty-copy">Essayez un autre terme de recherche.</p></div>
+        <div class="selection-summary hidden" id="selection-summary" aria-live="polite">
+          <div class="selection-summary-copy"><strong id="selection-count">0 album sélectionné</strong><span id="selection-size">La taille sera calculée pour les albums choisis.</span><span id="space-comparison"></span><span id="copy-status"></span></div>
+          <div class="selection-summary-actions"><button class="primary-button" id="copy-selection-button" disabled>Copier vers le support</button><button class="selection-clear-button" id="clear-selection">Effacer la sélection</button></div>
+        </div>
+      </section>
+      <section id="device-panel" class="device-panel hidden">
+        <div class="device-intro">
+          <span class="eyebrow">V2 · ANALYSE LOCALE</span>
+          <h2>Lecteur ou carte SD</h2>
+          <p>Choisissez le dossier de musique du support. SubsonicSync l’analyse automatiquement au démarrage et à chaque changement de dossier.</p>
+        </div>
+        <section class="device-detection" aria-labelledby="removable-heading">
+          <div class="device-detection-heading"><h3 id="removable-heading">Supports amovibles détectés</h3><span id="removable-refresh-status">Recherche…</span></div>
+          <div class="removable-support-list" id="removable-support-list" aria-live="polite"></div>
+          <div class="removable-action-status" id="removable-action-status" aria-live="polite"></div>
+        </section>
+        <div class="device-card">
+          <div class="device-card-heading">
+            <div><span class="eyebrow">DOSSIER SÉLECTIONNÉ</span><div class="device-path" id="device-path">Aucun dossier choisi</div></div>
+            <button class="primary-button" id="choose-device">Choisir un dossier <span>…</span></button>
+          </div>
+          <div class="device-actions">
+            <span class="device-scan-status" id="device-scan-status">Aucun dossier choisi</span>
+          </div>
+          <div class="device-scan-status" id="device-copy-status" aria-live="polite"></div>
+        </div>
+        <section class="device-storage hidden" id="device-storage" aria-label="Espace du support">
+          <div class="device-storage-heading"><div><span class="eyebrow">ESPACE DU SUPPORT</span><strong id="device-space-total">—</strong></div><span id="device-space-usage">—</span></div>
+          <div class="device-space-track" id="device-space-track" role="progressbar" aria-label="Espace occupé" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="device-space-used-bar" id="device-space-used-bar"></div></div>
+          <div class="device-storage-legend"><span><i class="device-space-dot used"></i>Occupé <b id="device-space-used">—</b></span><span><i class="device-space-dot free"></i>Libre <b id="device-space-free">—</b></span></div>
+        </section>
+        <div class="device-results hidden" id="device-results">
+          <div class="device-results-heading"><h3 id="device-result-count">Dossiers audio</h3><span id="device-track-count"></span></div>
+          <div class="device-list" id="device-list"></div>
+        </div>
       </section>
       <div class="statusbar"><span id="status-message">Prêt</span><span id="status-right">En attente de connexion</span></div>
     </main>
@@ -58,7 +94,7 @@
   <div class="modal-backdrop hidden" id="connect-modal">
     <section class="modal connect-modal">
       <button class="modal-close" data-close="connect-modal">×</button>
-      <div class="modal-icon">♫</div><span class="eyebrow">CONFIGURATION</span><h2>Connexion à Subsonic</h2><p class="modal-intro">Renseignez les informations de votre serveur musical. Elles restent dans la mémoire de l'application pendant cette session.</p>
+      <div class="modal-icon">♫</div><span class="eyebrow">CONFIGURATION</span><h2>Connexion à Subsonic</h2><p class="modal-intro">Renseignez les informations de votre serveur musical. Après connexion, elles seront enregistrées localement pour vous reconnecter au prochain lancement.</p>
       <form id="connect-form">
         <label>Adresse du serveur<input id="server-url" type="url" placeholder="https://musique.exemple.fr" required></label>
         <label>Nom d'utilisateur<input id="server-user" type="text" placeholder="Votre identifiant" required></label>
@@ -66,16 +102,10 @@
         <div class="form-error hidden" id="form-error"></div>
         <button class="primary-button full-button" type="submit" id="connect-submit">Se connecter <span>→</span></button>
       </form>
-      <div class="security-note">🔒 Authentification par jeton Subsonic. Le mot de passe n'est pas enregistré sur le disque.</div>
+      <div class="security-note">🔒 Les paramètres sont chiffrés localement. Cette protection ne résiste pas à un programme qui a déjà accès à votre compte utilisateur.</div>
     </section>
   </div>
 
-  <div class="modal-backdrop hidden" id="album-modal">
-    <section class="modal album-modal">
-      <button class="modal-close" data-close="album-modal">×</button>
-      <div id="album-detail"></div>
-    </section>
-  </div>
   <script src="renderer.js"></script>
 </body>
 </html>

@@ -1,4 +1,4 @@
-# MusicSync — cahier des charges et feuille de route
+# SubsonicSync — cahier des charges et feuille de route
 
 Document de référence du projet. Il consigne le périmètre prévu, l'état des fonctionnalités et les décisions qui restent à prendre. Mettre à jour les cases au fil du développement et noter les changements de périmètre dans l'historique.
 
@@ -17,7 +17,7 @@ Application de bureau Linux permettant de parcourir une bibliothèque Subsonic e
 
 ## État actuel
 
-Le dépôt contient déjà une application Electron V1. La liste ci-dessous suit l'état du code du projet et doit être ajustée à chaque évolution.
+La V1 est publiée sous le tag `v1`. Le premier jalon V2 permet de sélectionner un dossier local et d'en analyser le contenu en lecture seule. La liste ci-dessous suit l'état du code du projet et doit être ajustée à chaque évolution.
 
 ## V1 — Explorer la bibliothèque Subsonic
 
@@ -30,7 +30,7 @@ Le dépôt contient déjà une application Electron V1. La liste ci-dessous suit
 - [x] Rechercher artistes, albums et titres.
 - [x] Afficher les erreurs de connexion.
 - [x] Effectuer les appels Subsonic dans le processus principal Electron.
-- [x] Enregistrer les identifiants de façon chiffrée via le stockage sécurisé du système lorsqu'il est disponible.
+- [x] Enregistrer les identifiants dans un fichier local chiffré avec AES-256-GCM, sans dépendre du trousseau Electron.
 - [ ] Vérifier la V1 avec le serveur Subsonic réel et consigner les problèmes rencontrés.
 
 ### Hors périmètre
@@ -40,17 +40,22 @@ Le dépôt contient déjà une application Electron V1. La liste ci-dessous suit
 
 ## V2 — Analyser le support et synchroniser
 
-- [ ] Permettre de choisir le dossier du lecteur ou de la carte SD.
-- [ ] Étudier la détection automatique des supports amovibles.
-- [ ] Analyser les dossiers et albums déjà présents sur le support.
-- [ ] Comparer les albums locaux à ceux de la bibliothèque Subsonic.
-- [ ] Permettre la sélection manuelle des albums à transférer.
-- [ ] Calculer la taille des albums sélectionnés et l'espace nécessaire.
-- [ ] Copier les fichiers dans leur format d'origine, sans conversion.
-- [ ] Préserver l'organisation artiste / album / morceaux.
-- [ ] Signaler les albums ou fichiers déjà présents et définir le comportement en cas de conflit.
-- [ ] Afficher la progression, les erreurs et le résultat du transfert.
-- [ ] Rafraîchir l'inventaire local après une copie.
+- [x] Permettre de choisir manuellement le dossier du lecteur ou de la carte SD.
+- [x] Afficher le chemin du dossier choisi.
+- [x] Analyser récursivement les dossiers choisis en lecture seule.
+- [x] Analyser automatiquement le dossier mémorisé au démarrage et chaque nouveau dossier choisi.
+- [x] Afficher les dossiers contenant des fichiers audio pris en charge et leur nombre de pistes.
+- [x] Détecter les supports amovibles montés au démarrage et pendant l'exécution, puis permettre de les utiliser comme destination.
+- [x] Repérer les albums déjà présents par correspondance normalisée artiste / album lorsque l'arborescence le permet.
+- [x] Permettre la sélection et la désélection manuelles des albums dans la bibliothèque.
+- [x] Calculer la taille estimée des albums sélectionnés à partir des pistes Subsonic.
+- [x] Comparer la taille sélectionnée à l'espace libre du support.
+- [x] Afficher l'espace total, occupé et libre du support avec une jauge.
+- [x] Copier les fichiers dans leur format d'origine, sans conversion.
+- [x] Préserver l'organisation artiste / album / morceaux.
+- [x] Détecter les albums déjà présents et les ignorer sans écraser de fichiers.
+- [x] Afficher la progression, les erreurs et le résultat du transfert.
+- [x] Rafraîchir l'inventaire local après une copie.
 
 ## V3 — Gérer les albums du support
 
@@ -73,11 +78,14 @@ Ne conserver qu'une pochette par album lors de l'extraction. Ne jamais modifier 
 
 - [ ] Nom définitif de l'application et du dépôt (SubsonicBridge, SubSync et d'autres noms ont été proposés).
 - [ ] Choisir si la destination est toujours un dossier choisi manuellement ou si la détection automatique est requise dès la V2.
-- [ ] Définir la politique en cas de fichiers ou dossiers déjà présents : ignorer, compléter ou demander confirmation.
+- [x] Politique de doublons : ignorer tout album déjà présent, sans écrasement.
 - [ ] Confirmer que `cover.jpg` doit être copié sur le support et préciser les lecteurs cibles à prendre en compte.
-- [ ] Définir si les chemins de destination et les paramètres de serveur doivent être conservés entre les sessions.
-- [ ] Préciser le comportement si un transfert est interrompu ou si le support est retiré.
+- [x] Définir si les chemins de destination et les paramètres de serveur doivent être conservés entre les sessions.
+- [x] Si une piste échoue pendant la copie, supprimer le dossier temporaire de l'album incomplet et signaler l'erreur.
+- [ ] Préciser le comportement si le support est retiré ou si l'application s'arrête pendant un transfert.
 
 ## Historique
 
 - Première version du document : synthèse de la conversation de cadrage et de l'état du projet.
+- Reconnexion locale : stockage chiffré autonome ajouté pour éviter la dépendance au trousseau système.
+- Copie V2 : transfert des pistes Subsonic au format d'origine, dossiers temporaires par album et détection des albums déjà présents.

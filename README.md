@@ -1,4 +1,4 @@
-# MusicSync V1
+# SubsonicSync V2
 
 Application Linux de bureau Electron pour explorer une bibliothèque Subsonic.
 
@@ -9,7 +9,7 @@ Application Linux de bureau Electron pour explorer une bibliothèque Subsonic.
 
 ## Installation et lancement
 
-Depuis le dossier `musicsync-v1` :
+Depuis le dossier du projet :
 
 ```bash
 npm install
@@ -21,19 +21,36 @@ Dans l'application, saisir l'URL de base du serveur (par exemple `https://musiqu
 
 Si Subsonic est installé dans un sous-chemin, saisir l'URL complète de ce sous-chemin, par exemple `https://exemple.fr/subsonic`.
 
-## Fonctionnalités V1
+## Fonctionnalités
 - Test de connexion via `ping`
 - Récupération paginée de tous les albums avec `getAlbumList2`
-- Recherche artiste/album locale et recherche des titres via `search3`
+- Recherche locale des artistes et albums présents dans la bibliothèque chargée
 - Affichage des pochettes via `getCoverArt`
 - Détail d'un album et liste de ses morceaux
 
+## Synchronisation V2
+- Sélection manuelle du dossier du lecteur ou de la carte SD
+- Analyse automatique au démarrage et au changement de dossier
+- Détection des supports amovibles montés au démarrage et en cours d'exécution
+- Analyse récursive des dossiers contenant des fichiers audio
+- Affichage des chemins détectés et du nombre de pistes
+- Repérage indicatif des albums déjà présents par artiste et titre d'album
+- Sélection individuelle des albums, filtre de sélection et estimation de leur taille
+- Comparaison de la sélection avec l'espace disponible
+- Affichage de l'espace total, occupé et libre avec une jauge
+- Copie des albums absents au format d'origine, sans écraser les albums détectés
+- Affichage de la progression, des erreurs et de l'inventaire actualisé après copie
+
+La copie est effectuée album par album dans un dossier temporaire, renommé à la fin du transfert. Si l'application est arrêtée brutalement pendant une copie, ce dossier temporaire peut rester sur le support ; il n'est pas repris automatiquement au lancement suivant.
+
 ## Sécurité et limites
-- Après une connexion réussie, les identifiants sont enregistrés chiffrés via le stockage sécurisé du système et restaurés automatiquement au prochain lancement. Si ce stockage sécurisé n'est pas disponible, ils ne sont pas enregistrés.
+- Après une connexion réussie, les paramètres sont enregistrés dans `server-credentials.json`, chiffrés avec AES-256-GCM, puis restaurés automatiquement au prochain lancement. La clé aléatoire est stockée séparément avec des permissions limitées au compte courant, sans dépendre du trousseau système.
+- Cette protection est destinée à éviter la lecture directe du fichier d'identifiants. Elle ne protège pas contre un programme ayant déjà accès aux fichiers du compte utilisateur.
 - Les appels Subsonic sont effectués dans le processus principal Electron. Le renderer n'a pas accès au mot de passe ni à Node.js.
 - Utiliser de préférence HTTPS lorsque le serveur est accessible sur un réseau.
-- Cette V1 n'analyse pas encore la carte SD et ne copie/supprime aucun fichier.
-- Le chargement initial de toutes les pochettes peut prendre un peu de temps sur une très grande bibliothèque.
+- L'analyse locale reste en lecture seule. La copie ne s'applique qu'aux albums sélectionnés ; les albums déjà présents sont ignorés et aucun fichier n'est supprimé. Les pistes utilisent l'endpoint Subsonic `download`, qui renvoie les données originales sans transcodage.
+- Les polices variables Manrope et DM Sans sont intégrées localement avec leurs licences SIL OFL ; l'interface ne dépend pas de Google Fonts au démarrage.
+- Les pochettes se chargent à mesure qu'elles approchent de l'écran, avec un maximum de quatre requêtes simultanées.
 - Le serveur doit autoriser les connexions depuis la machine Linux.
 
 ## Dépannage

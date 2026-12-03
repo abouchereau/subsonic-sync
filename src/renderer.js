@@ -2,11 +2,180 @@ const $ = id => document.getElementById(id);
 let albums = [];
 let visibleAlbums = [];
 let coverCache = new Map();
-let selectedArtist = null;
+const selectedAlbumIds = new Set();
+const albumSizeCache = new Map();
+const albumSizeValues = new Map();
+const albumSizeLoading = new Set();
+const albumDetailCache = new Map();
+let activeCoverLoads = 0;
+const coverLoadQueue = [];
+let activeAlbumSizeLoads = 0;
+const albumSizeLoadQueue = [];
+const coverElementAlbums = new WeakMap();
 let sortMode = "random";
-let searchTimer = null;
-let searchAlbumIds = null;
 let connected = false;
+let showSelectedOnly = false;
+let localScanResult = null;
+let localAlbumKeys = new Set();
+let localComparableAlbumCount = 0;
+let destinationSpace = null;
+let destinationSelected = false;
+let copyInProgress = false;
+let destinationSelectionVersion = 0;
+let removableSupports = [];
+let removableSupportSignature = null;
+let removableDetectionInProgress = false;
+
+function setCopyStatus(message) {
+  $("copy-status").textContent = message;
+  $("device-copy-status").textContent = message;
+}
+
+async function refreshDestinationSpace() {
+  const expectedPath = $("device-path").textContent;
+  try {
+    const space = await window.musicSync.getDestinationSpace();
+    if (space?.path && expectedPath !== space.path) return;
+    destinationSpace = space;
+  } catch {
+    if (expectedPath !== $("device-path").textContent) return;
+    destinationSpace = null;
+  }
+  renderDestinationSpace();
+  updateSelectionSummary();
+}
+
+function renderDestinationSpace() {
+  const panel = $("device-storage");
+  panel.classList.toggle("hidden", !destinationSelected);
+  const total = Number(destinationSpace?.totalBytes);
+  const free = Number(destinationSpace?.freeBytes);
+  const valid = Number.isFinite(total) && total > 0 && Number.isFinite(free) && free >= 0;
+  const track = $("device-space-track");
+  if (!valid) {
+    $("device-space-total").textContent = "Espace indisponible";
+    $("device-space-usage").textContent = "";
+    $("device-space-used").textContent = "—";
+    $("device-space-free").textContent = "—";
+    track.classList.add("hidden");
+    track.setAttribute("aria-valuenow", "0");
+    $("device-space-used-bar").style.width = "0%";
+    return;
+  }
+  const used = Math.max(0, total - free);
+  const percentage = Math.min(100, Math.round((used / total) * 100));
+  $("device-space-total").textContent = `sur ${formatFileSize(total)}`;
+  $("device-space-usage").textContent = `${percentage} % occupé`;
+  $("device-space-used").textContent = formatFileSize(used);
+  $("device-space-free").textContent = formatFileSize(free);
+  track.classList.remove("hidden");
+  track.setAttribute("aria-valuenow", String(percentage));
+  $("device-space-used-bar").style.width = `${percentage}%`;
+}
+
+function destinationUsesSupport(mountPath) {
+  const selectedPath = $("device-path").textContent.replace(/\/+$/, "");
+  const normalizedMount = mountPath.replace(/\/+$/, "");
+  return selectedPath === normalizedMount || selectedPath.startsWith(`${normalizedMount}/`);
+}
+
+function renderRemovableSupports(supports, errorMessage = "") {
+  const signature = JSON.stringify({ supports, errorMessage });
+  if (signature === removableSupportSignature) return;
+  removableSupportSignature = signature;
+  removableSupports = supports;
+  const list = $("removable-support-list");
+  list.replaceChildren();
+  if (errorMessage) {
+    const empty = document.createElement("div");
+    empty.className = "device-empty";
+    empty.textContent = `Détection indisponible : ${errorMessage}`;
+    list.appendChild(empty);
+    return;
+  }
+  if (!supports.length) {
+    const empty = document.createElement("div");
+    empty.className = "device-empty";
+    empty.textContent = "Aucun support amovible monté détecté.";
+    list.appendChild(empty);
+    return;
+  }
+  supports.forEach(support => {
+    const row = document.createElement("div");
+    row.className = "removable-support-row";
+    const details = document.createElement("div");
+    details.className = "removable-support-details";
+    const name = document.createElement("strong");
+    name.textContent = support.label || "Support amovible";
+    const path = document.createElement("span");
+    path.textContent = [support.path, support.filesystem, support.device].filter(Boolean).join(" · ");
+    details.append(name, path);
+    const button = document.createElement("button");
+    button.className = "sort-button removable-use-button";
+    const inUse = destinationUsesSupport(support.path);
+    button.textContent = inUse ? "Utilisé" : "Utiliser";
+    button.disabled = inUse;
+    button.addEventListener("click", async () => {
+      button.disabled = true;
+      $("removable-action-status").textContent = `Sélection de ${support.label}…`;
+      try {
+        const selectedPath = await window.musicSync.useRemovableSupport(support.path);
+        await activateDestination(selectedPath);
+        $("removable-action-status").textContent = `${support.label} sélectionné.`;
+        refreshRemovableSupports();
+      } catch (error) {
+        $("removable-action-status").textContent = `Impossible d'utiliser ce support : ${error.message}`;
+        button.disabled = false;
+      }
+    });
+    row.append(details, button);
+    list.appendChild(row);
+  });
+}
+
+async function refreshRemovableSupports() {
+  if (removableDetectionInProgress) return;
+  removableDetectionInProgress = true;
+  try {
+    const supports = await window.musicSync.listRemovableSupports();
+    renderRemovableSupports(supports, "");
+    $("removable-refresh-status").textContent = `Actualisé à ${new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}`;
+  } catch (error) {
+    renderRemovableSupports(removableSupports, error.message);
+    $("removable-refresh-status").textContent = "Échec de la détection";
+  } finally {
+    removableDetectionInProgress = false;
+  }
+}
+
+const startupSelectionVersion = destinationSelectionVersion;
+window.musicSync.getDestination().then(directory => {
+  if (destinationSelectionVersion !== startupSelectionVersion) return;
+  if (!directory) return;
+  destinationSelected = true;
+  const selectionVersion = ++destinationSelectionVersion;
+  $("device-path").textContent = directory;
+  removableSupportSignature = null;
+  renderRemovableSupports(removableSupports);
+  $("device-scan-status").textContent = "Dossier mémorisé — analyse automatique…";
+  refreshDestinationSpace();
+  analyzeDestination(selectionVersion);
+}).catch(error => {
+  $("device-scan-status").textContent = `Impossible de restaurer le dossier : ${error.message}`;
+});
+refreshRemovableSupports();
+const removableDetectionTimer = setInterval(refreshRemovableSupports, 5000);
+window.addEventListener("beforeunload", () => clearInterval(removableDetectionTimer));
+
+const coverObserver = "IntersectionObserver" in window
+  ? new IntersectionObserver(entries => {
+      entries.forEach(entry => {
+        if (!entry.isIntersecting) return;
+        coverObserver.unobserve(entry.target);
+        loadCoverForElement(entry.target, coverElementAlbums.get(entry.target));
+      });
+    }, { rootMargin: "250px" })
+  : null;
 
 function setStatus(message, right = "") {
   $("status-message").textContent = message;
@@ -26,13 +195,16 @@ async function finishConnection(info) {
   $("library-panel").classList.remove("hidden");
   setStatus("Connexion réussie", "Chargement de la bibliothèque…");
   await loadAlbums();
+  if (info.credentialsSaved === false) {
+    setStatus("Connexion réussie", "Paramètres non enregistrés — vérifiez les permissions du dossier utilisateur");
+  }
 }
 
 document.querySelectorAll("[data-close]").forEach(button => {
   button.addEventListener("click", () => closeModal(button.dataset.close));
 });
-["connect-modal", "album-modal"].forEach(id => {
-  $(id).addEventListener("click", e => { if (e.target.id === id) closeModal(id); });
+$("connect-modal").addEventListener("click", e => {
+  if (e.target.id === "connect-modal") closeModal("connect-modal");
 });
 $("connection-action").addEventListener("click", () => showModal("connect-modal"));
 $("settings-button").addEventListener("click", () => showModal("connect-modal"));
@@ -68,6 +240,13 @@ window.musicSync.restore().then(info => {
 async function loadAlbums() {
   setStatus("Récupération des albums…", "Subsonic");
   $("album-grid").innerHTML = '<div class="loading">Chargement de votre collection…</div>';
+  selectedAlbumIds.clear();
+  albumSizeCache.clear();
+  albumSizeValues.clear();
+  albumSizeLoading.clear();
+  albumDetailCache.clear();
+  showSelectedOnly = false;
+  updateSelectionSummary();
   try {
     albums = await window.musicSync.getAlbums();
     shuffleAlbums(albums);
@@ -76,10 +255,8 @@ async function loadAlbums() {
     $("album-count").textContent = albums.length.toLocaleString("fr-FR");
     $("results-label").textContent = `${albums.length.toLocaleString("fr-FR")} albums`;
     $("filter-label").textContent = "Toute la bibliothèque";
-    selectedArtist = null;
-    searchAlbumIds = null;
-    renderArtistStrip();
     renderAlbums();
+    updateSelectionSummary();
     setStatus(`${albums.length.toLocaleString("fr-FR")} albums chargés`, "Serveur Subsonic connecté");
   } catch (err) {
     $("album-grid").innerHTML = "";
@@ -114,69 +291,221 @@ function sortAlbums(mode) {
   }
   renderAlbums();
 }
-function artistsList() {
-  return [...new Set(albums.map(a => a.artist).filter(Boolean))]
-    .sort((a,b) => a.localeCompare(b, "fr", {sensitivity:"base"}));
-}
-function renderArtistStrip() {
-  const strip = $("artist-strip");
-  strip.innerHTML = "";
-  const artists = artistsList();
-  const visible = artists.slice(0, 60);
-  if (artists.length) {
-    const all = document.createElement("button");
-    all.className = `artist-chip ${selectedArtist === null ? "selected" : ""}`;
-    all.textContent = "Tous";
-    all.addEventListener("click", () => { selectedArtist = null; renderArtistStrip(); renderAlbums(); });
-    strip.appendChild(all);
-    visible.forEach(artist => {
-      const chip = document.createElement("button");
-      chip.className = `artist-chip ${selectedArtist === artist ? "selected" : ""}`;
-      chip.textContent = artist;
-      chip.addEventListener("click", () => { selectedArtist = artist; renderArtistStrip(); renderAlbums(); });
-      strip.appendChild(chip);
-    });
-    if (artists.length > visible.length) {
-      const note = document.createElement("span");
-      note.className = "artist-chip";
-      note.textContent = `+ ${artists.length-visible.length} autres (utilisez la recherche)`;
-      strip.appendChild(note);
-    }
-  }
-}
-
 function currentFilteredAlbums() {
   let result = albums;
-  if (selectedArtist) result = result.filter(a => a.artist === selectedArtist);
-  if (searchAlbumIds) {
-    result = result.filter(a =>
-      searchAlbumIds.has(String(a.id)) ||
-      searchAlbumIds.has(String(a.id)) ||
-      (a.artist || "").toLocaleLowerCase("fr").includes($("search-input").value.toLocaleLowerCase("fr")) ||
-      (a.name || a.title || "").toLocaleLowerCase("fr").includes($("search-input").value.toLocaleLowerCase("fr"))
-    );
-  } else {
-    const q = $("search-input").value.trim().toLocaleLowerCase("fr");
-    if (q) result = result.filter(a =>
-      (a.artist || "").toLocaleLowerCase("fr").includes(q) ||
-      (a.name || a.title || "").toLocaleLowerCase("fr").includes(q)
-    );
-  }
+  const q = $("search-input").value.trim().toLocaleLowerCase("fr");
+  if (q) result = result.filter(a =>
+    (a.artist || "").toLocaleLowerCase("fr").includes(q) ||
+    (a.name || a.title || "").toLocaleLowerCase("fr").includes(q)
+  );
+  if (showSelectedOnly) result = result.filter(album => selectedAlbumIds.has(String(album.id)));
   return result;
 }
 
-async function loadCover(album) {
+function normalizeAlbumKey(value) {
+  return String(value || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLocaleLowerCase("fr")
+    .replace(/&/g, " et ")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+function indexLocalAlbums(result) {
+  localAlbumKeys = new Set();
+  localComparableAlbumCount = 0;
+  for (const folder of result.albumFolders) {
+    const parts = String(folder.relativePath || "").split(/[\\/]/).filter(Boolean);
+    if (parts.length < 2) continue;
+    const artist = normalizeAlbumKey(parts[parts.length - 2]);
+    const album = normalizeAlbumKey(folder.name);
+    if (!artist || !album) continue;
+    localAlbumKeys.add(`${artist}::${album}`);
+    localComparableAlbumCount++;
+  }
+}
+
+function localPresence(album) {
+  if (!localScanResult) return null;
+  if (!localComparableAlbumCount) return { state: "unknown", label: "Présence à vérifier" };
+  const key = `${normalizeAlbumKey(album.artist)}::${normalizeAlbumKey(album.name || album.title)}`;
+  if (!album.artist || !normalizeAlbumKey(album.name || album.title)) {
+    return { state: "unknown", label: "Présence à vérifier" };
+  }
+  return localAlbumKeys.has(key)
+    ? { state: "present", label: "Déjà repéré" }
+    : { state: "absent", label: "Pas de correspondance" };
+}
+
+function loadAlbumDetails(album) {
+  const key = String(album.id);
+  if (!albumDetailCache.has(key)) {
+    const pending = window.musicSync.getAlbum(album.id).catch(error => {
+      albumDetailCache.delete(key);
+      throw error;
+    });
+    albumDetailCache.set(key, pending);
+  }
+  return albumDetailCache.get(key);
+}
+
+async function withAlbumSizeLoadLimit(load) {
+  if (activeAlbumSizeLoads >= 2 || albumSizeLoadQueue.length) {
+    await new Promise(resolve => albumSizeLoadQueue.push(resolve));
+  } else {
+    activeAlbumSizeLoads++;
+  }
+  try {
+    return await load();
+  } finally {
+    const next = albumSizeLoadQueue.shift();
+    if (next) next();
+    else activeAlbumSizeLoads--;
+  }
+}
+
+function loadAlbumSize(album) {
+  const key = String(album.id);
+  if (albumSizeCache.has(key)) return albumSizeCache.get(key);
+  albumSizeLoading.add(key);
+  const pending = withAlbumSizeLoadLimit(async () => {
+    const detail = await loadAlbumDetails(album);
+    const songs = Array.isArray(detail.song) ? detail.song : (detail.song ? [detail.song] : []);
+    if (!songs.length || songs.some(song => song.size === undefined || song.size === null || !Number.isFinite(Number(song.size)))) {
+      return null;
+    }
+    return songs.reduce((total, song) => total + Number(song.size), 0);
+  }).catch(() => null).then(size => {
+    albumSizeValues.set(key, size);
+    albumSizeLoading.delete(key);
+    updateSelectionSummary();
+    return size;
+  });
+  albumSizeCache.set(key, pending);
+  return pending;
+}
+
+function formatFileSize(bytes) {
+  if (!Number.isFinite(bytes)) return "inconnue";
+  if (bytes >= 1024 ** 3) return `${(bytes / (1024 ** 3)).toFixed(1)} Go`;
+  if (bytes >= 1024 ** 2) return `${(bytes / (1024 ** 2)).toFixed(0)} Mo`;
+  return `${(bytes / 1024).toFixed(0)} Ko`;
+}
+
+function updateSelectionFilterButton() {
+  const button = $("selected-filter-button");
+  button.replaceChildren(document.createTextNode(showSelectedOnly ? "Toute la bibliothèque" : "Voir la sélection"));
+  const count = document.createElement("span");
+  count.id = "selected-filter-count";
+  count.textContent = String(selectedAlbumIds.size);
+  button.appendChild(count);
+  button.classList.toggle("active", showSelectedOnly);
+  button.setAttribute("aria-pressed", String(showSelectedOnly));
+}
+
+function updateSelectionSummary() {
+  const selected = albums.filter(album => selectedAlbumIds.has(String(album.id)));
+  const count = selected.length;
+  const transferSelection = localScanResult
+    ? selected.filter(album => localPresence(album)?.state !== "present")
+    : selected;
+  updateSelectionFilterButton();
+  $("selection-summary").classList.toggle("hidden", count === 0);
+  $("selection-count").textContent = `${count} album${count === 1 ? "" : "s"} sélectionné${count === 1 ? "" : "s"}`;
+
+  const total = selected.reduce((sum, album) => sum + (albumSizeValues.get(String(album.id)) || 0), 0);
+  const transferTotal = transferSelection.reduce((sum, album) => sum + (albumSizeValues.get(String(album.id)) || 0), 0);
+  const pending = transferSelection.filter(album => albumSizeLoading.has(String(album.id))).length;
+  const unknown = transferSelection.filter(album => !albumSizeLoading.has(String(album.id)) && (!albumSizeValues.has(String(album.id)) || albumSizeValues.get(String(album.id)) === null)).length;
+  const transferSizesReady = transferSelection.every(album => albumSizeValues.has(String(album.id)) && albumSizeValues.get(String(album.id)) !== null);
+  const hasKnownSize = selected.some(album => albumSizeValues.has(String(album.id)) && albumSizeValues.get(String(album.id)) !== null);
+  const details = [];
+  if (hasKnownSize) details.push(`Taille estimée : ${formatFileSize(total)}`);
+  if (transferSelection.length && transferSelection.length !== selected.length) details.push(`À copier : ${formatFileSize(transferTotal)}`);
+  if (pending) details.push(`calcul de ${pending} album${pending === 1 ? "" : "s"} en cours`);
+  if (unknown) details.push(`taille inconnue pour ${unknown}`);
+  $("selection-size").textContent = details.join(" · ") || "Calcul de la taille…";
+
+  const comparison = $("space-comparison");
+  comparison.classList.remove("space-ok", "space-over", "space-unknown");
+  if (!transferSelection.length && localScanResult) {
+    comparison.textContent = "Tous les albums sélectionnés sont déjà présents.";
+    comparison.classList.add("space-ok");
+  } else if (pending || unknown || !transferSizesReady) {
+    comparison.textContent = "Comparaison disponible une fois le calcul terminé.";
+    comparison.classList.add("space-unknown");
+  } else if (!destinationSelected) {
+    comparison.textContent = "Choisissez un support pour vérifier l’espace libre.";
+    comparison.classList.add("space-unknown");
+  } else if (!destinationSpace) {
+    comparison.textContent = "Espace libre indisponible sur ce support.";
+    comparison.classList.add("space-unknown");
+  } else if (transferTotal <= destinationSpace.availableBytes) {
+    comparison.textContent = `Espace libre : ${formatFileSize(destinationSpace.availableBytes)} — ${formatFileSize(destinationSpace.availableBytes - transferTotal)} resteront.`;
+    comparison.classList.add("space-ok");
+  } else {
+    comparison.textContent = `Espace libre : ${formatFileSize(destinationSpace.availableBytes)} — il manque ${formatFileSize(transferTotal - destinationSpace.availableBytes)}.`;
+    comparison.classList.add("space-over");
+  }
+  const copyButton = $("copy-selection-button");
+  copyButton.disabled = copyInProgress || !connected || !localScanResult || !destinationSelected || !count || !transferSelection.length || pending > 0 || unknown > 0 || !transferSizesReady || Boolean(destinationSpace && transferTotal > destinationSpace.availableBytes);
+  $("clear-selection").disabled = copyInProgress;
+}
+
+function toggleAlbumSelection(album) {
+  if (copyInProgress) return;
+  setCopyStatus("");
+  const key = String(album.id);
+  if (selectedAlbumIds.has(key)) {
+    selectedAlbumIds.delete(key);
+  } else {
+    selectedAlbumIds.add(key);
+    loadAlbumSize(album);
+  }
+  renderAlbums();
+  updateSelectionSummary();
+}
+
+async function withCoverLoadLimit(load) {
+  if (activeCoverLoads >= 4 || coverLoadQueue.length) {
+    await new Promise(resolve => coverLoadQueue.push(resolve));
+  } else {
+    activeCoverLoads++;
+  }
+  try {
+    return await load();
+  } finally {
+    const next = coverLoadQueue.shift();
+    if (next) next();
+    else activeCoverLoads--;
+  }
+}
+
+function loadCover(album) {
   const key = String(album.id);
   if (coverCache.has(key)) return coverCache.get(key);
   const coverId = album.coverArt || album.id;
-  try {
-    const data = await window.musicSync.getCover(coverId, 320);
-    coverCache.set(key, data || "");
-    return data || "";
-  } catch {
-    coverCache.set(key, "");
-    return "";
-  }
+  const pending = withCoverLoadLimit(async () => {
+    try {
+      return await window.musicSync.getCover(coverId, 320) || "";
+    } catch {
+      return "";
+    }
+  });
+  coverCache.set(key, pending);
+  return pending;
+}
+
+function loadCoverForElement(cover, album) {
+  if (!album) return;
+  loadCover(album).then(src => {
+    if (!src || !cover.isConnected) return;
+    const img = document.createElement("img");
+    img.alt = `Pochette de ${album.name || album.title || ""}`;
+    img.src = src;
+    cover.replaceChildren(img);
+  });
 }
 
 function renderAlbums() {
@@ -186,14 +515,39 @@ function renderAlbums() {
   $("results-label").textContent = `${result.length.toLocaleString("fr-FR")} album${result.length > 1 ? "s" : ""}`;
   grid.innerHTML = "";
   $("empty-state").classList.toggle("hidden", result.length !== 0);
-  if (!result.length) return;
+  if (!result.length && showSelectedOnly) {
+    $("empty-title").textContent = "Aucun album sélectionné";
+    $("empty-copy").textContent = "Revenez à toute la bibliothèque pour choisir des albums.";
+  } else {
+    $("empty-title").textContent = "Aucun résultat";
+    $("empty-copy").textContent = "Essayez un autre terme de recherche.";
+  }
+  if (!result.length) {
+    updateSelectionSummary();
+    return;
+  }
 
   const fragment = document.createDocumentFragment();
   result.forEach(album => {
     const card = document.createElement("article");
-    card.className = "album-card";
+    const isSelected = selectedAlbumIds.has(String(album.id));
+    card.className = `album-card${isSelected ? " selected" : ""}`;
     const cover = document.createElement("div");
     cover.className = "cover-wrap";
+    const presence = localPresence(album);
+    const isCopied = presence?.state === "present";
+    cover.classList.toggle("copied", isCopied);
+    cover.setAttribute("role", "button");
+    cover.setAttribute("tabindex", "0");
+    cover.setAttribute("aria-label", `${isCopied ? "Album copié. " : ""}${isSelected ? "Retirer" : "Ajouter"} ${album.name || album.title || "cet album"} ${isSelected ? "de" : "à"} la sélection`);
+    cover.setAttribute("aria-pressed", String(isSelected));
+    cover.addEventListener("click", () => toggleAlbumSelection(album));
+    cover.addEventListener("keydown", event => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        toggleAlbumSelection(album);
+      }
+    });
     const placeholder = document.createElement("div");
     placeholder.className = "cover-placeholder";
     placeholder.textContent = "♫";
@@ -211,113 +565,193 @@ function renderAlbums() {
     year.textContent = [album.year, album.songCount ? `${album.songCount} titres` : ""].filter(Boolean).join(" · ");
     info.append(title, artist, year);
     card.append(cover, info);
-    card.addEventListener("click", () => openAlbum(album));
     fragment.appendChild(card);
-    loadCover(album).then(src => {
-      if (!src || !cover.isConnected) return;
-      const img = document.createElement("img");
-      img.alt = `Pochette de ${album.name || album.title || ""}`;
-      img.src = src;
-      cover.replaceChildren(img);
-    });
+    coverElementAlbums.set(cover, album);
+    if (coverObserver) coverObserver.observe(cover);
+    else loadCoverForElement(cover, album);
   });
   grid.appendChild(fragment);
+  updateSelectionSummary();
 }
 
 $("search-input").addEventListener("input", () => {
-  clearTimeout(searchTimer);
   const query = $("search-input").value.trim();
   if (!query) {
-    searchAlbumIds = null;
     renderAlbums();
     setStatus("Recherche effacée", "Bibliothèque Subsonic");
     return;
   }
-  // Affichage immédiat sur artiste et album, puis recherche serveur pour les titres.
-  searchAlbumIds = null;
   renderAlbums();
-  searchTimer = setTimeout(async () => {
-    if (!connected || query !== $("search-input").value.trim()) return;
-    try {
-      const found = await window.musicSync.search(query);
-      if (query !== $("search-input").value.trim()) return;
-      searchAlbumIds = new Set([...found.albumIds, ...found.songAlbumIds]);
-      renderAlbums();
-      setStatus(`Recherche : ${query}`, `${visibleAlbums.length} résultat(s)`);
-    } catch (err) {
-      setStatus("Recherche locale", err.message);
-    }
-  }, 350);
+  setStatus(`Recherche : ${query}`, `${visibleAlbums.length} résultat(s)`);
 });
 
 $("nav-all").addEventListener("click", () => {
-  selectedArtist = null;
+  $("nav-all").classList.add("active");
+  $("nav-device").classList.remove("active");
+  $("device-panel").classList.add("hidden");
+  $("library-panel").classList.remove("hidden");
+  $("search-box").classList.remove("hidden");
   $("page-title").textContent = "Tous les albums";
-  $("artist-strip").classList.add("hidden");
   renderAlbums();
 });
-$("nav-artists").addEventListener("click", () => {
-  selectedArtist = null;
-  $("page-title").textContent = "Artistes";
-  $("artist-strip").classList.remove("hidden");
-  renderArtistStrip();
+$("nav-device").addEventListener("click", () => {
+  $("nav-all").classList.remove("active");
+  $("nav-device").classList.add("active");
+  $("library-panel").classList.add("hidden");
+  $("device-panel").classList.remove("hidden");
+  $("search-box").classList.add("hidden");
+  $("page-title").textContent = "Support local";
+});
+
+async function activateDestination(selectedPath) {
+  destinationSelected = true;
+  const selectionVersion = ++destinationSelectionVersion;
+  setCopyStatus("");
+  $("removable-action-status").textContent = "";
+  localScanResult = null;
+  indexLocalAlbums({ albumFolders: [] });
+  $("device-path").textContent = selectedPath;
+  $("device-results").classList.add("hidden");
+  removableSupportSignature = null;
+  renderRemovableSupports(removableSupports);
+  await refreshDestinationSpace();
+  if (albums.length) renderAlbums();
+  await analyzeDestination(selectionVersion);
+}
+
+$("choose-device").addEventListener("click", async () => {
+  const button = $("choose-device");
+  button.disabled = true;
+  try {
+    const selectedPath = await window.musicSync.chooseDestination();
+    if (!selectedPath) return;
+    await activateDestination(selectedPath);
+  } catch (err) {
+    $("device-scan-status").textContent = `Impossible de choisir le dossier : ${err.message}`;
+  } finally {
+    button.disabled = false;
+  }
+});
+
+function renderDeviceScanResult(result) {
+  localScanResult = result;
+  indexLocalAlbums(result);
+  const list = $("device-list");
+  list.replaceChildren();
+  $("device-path").textContent = result.path;
+  $("device-result-count").textContent = `${result.albumFolders.length} dossier${result.albumFolders.length === 1 ? "" : "s"} contenant des fichiers audio`;
+  $("device-track-count").textContent = `${result.totalTracks} fichier${result.totalTracks === 1 ? "" : "s"} audio`;
+  if (!result.albumFolders.length) {
+    const empty = document.createElement("div");
+    empty.className = "device-empty";
+    empty.textContent = "Aucun fichier audio pris en charge trouvé dans ce dossier.";
+    list.appendChild(empty);
+  } else {
+    result.albumFolders.forEach(folder => {
+      const row = document.createElement("div");
+      row.className = "device-row";
+      const details = document.createElement("div");
+      details.className = "device-folder";
+      const name = document.createElement("div");
+      name.className = "device-folder-name";
+      name.textContent = folder.name;
+      const relativePath = document.createElement("div");
+      relativePath.className = "device-folder-path";
+      relativePath.textContent = folder.relativePath;
+      const tracks = document.createElement("span");
+      tracks.className = "device-folder-tracks";
+      tracks.textContent = `${folder.trackCount} titre${folder.trackCount === 1 ? "" : "s"}`;
+      details.append(name, relativePath);
+      row.append(details, tracks);
+      list.appendChild(row);
+    });
+  }
+  $("device-scan-status").textContent = "Analyse terminée";
+  $("device-results").classList.remove("hidden");
+  if (albums.length) renderAlbums();
+}
+
+async function analyzeDestination(selectionVersion = destinationSelectionVersion) {
+  if (!destinationSelected) return false;
+  $("device-scan-status").textContent = "Analyse en cours…";
+  $("device-results").classList.add("hidden");
+  try {
+    const result = await window.musicSync.scanDestination();
+    if (selectionVersion !== destinationSelectionVersion) return false;
+    renderDeviceScanResult(result);
+    await refreshDestinationSpace();
+    return true;
+  } catch (err) {
+    if (selectionVersion !== destinationSelectionVersion) return false;
+    $("device-scan-status").textContent = `Échec de l'analyse : ${err.message}`;
+    return false;
+  }
+}
+
+window.musicSync.onCopyProgress(progress => {
+  const albumPosition = `${progress.albumIndex + 1}/${progress.albumCount}`;
+  if (progress.stage === "copying") {
+    setCopyStatus(`${albumPosition} · ${progress.albumName} — piste ${progress.songIndex + 1}/${progress.songCount} : ${progress.trackName}`);
+  } else if (progress.stage === "skipped") {
+    setCopyStatus(`${albumPosition} · ${progress.albumName} déjà présent — ignoré.`);
+  } else if (progress.stage === "album-copied") {
+    setCopyStatus(`${albumPosition} · ${progress.albumName} copié.`);
+  } else if (progress.stage === "error") {
+    setCopyStatus(`${albumPosition} · ${progress.albumName} : ${progress.message}`);
+  }
+});
+
+$("copy-selection-button").addEventListener("click", async () => {
+  if (!localScanResult || copyInProgress) return;
+  const selected = albums.filter(album => selectedAlbumIds.has(String(album.id)));
+  if (!selected.length) return;
+  copyInProgress = true;
+  setCopyStatus("Préparation de la copie…");
+  updateSelectionSummary();
+  try {
+    const result = await window.musicSync.copySelected(selected.map(album => ({
+      id: album.id,
+      name: album.name || album.title,
+      artist: album.artist
+    })));
+    const summary = `${result.albumsCopied} album${result.albumsCopied === 1 ? "" : "s"} copié${result.albumsCopied === 1 ? "" : "s"} · ${result.filesCopied} piste${result.filesCopied === 1 ? "" : "s"} transférée${result.filesCopied === 1 ? "" : "s"} · ${result.albumsSkipped} album${result.albumsSkipped === 1 ? "" : "s"} déjà présent${result.albumsSkipped === 1 ? "" : "s"}`;
+    const errorSummary = result.errors.length ? ` · ${result.errors.length} erreur${result.errors.length === 1 ? "" : "s"} : ${result.errors[0].message}` : "";
+    setCopyStatus(`${summary}${errorSummary}`);
+    try {
+      const refreshed = await analyzeDestination();
+      if (refreshed) {
+      $("device-scan-status").textContent = "Inventaire actualisé après la copie";
+      } else {
+        setCopyStatus(`${summary}${errorSummary} · Copie terminée, mais inventaire non actualisé.`);
+      }
+    } catch (error) {
+      setCopyStatus(`${summary}${errorSummary} · Copie terminée, mais inventaire non actualisé : ${error.message}`);
+    }
+  } catch (error) {
+    setCopyStatus(`Échec de la copie : ${error.message}`);
+  } finally {
+    copyInProgress = false;
+    updateSelectionSummary();
+  }
+});
+
+$("selected-filter-button").addEventListener("click", () => {
+  showSelectedOnly = !showSelectedOnly;
   renderAlbums();
+  updateSelectionSummary();
+});
+$("clear-selection").addEventListener("click", () => {
+  if (copyInProgress) return;
+  selectedAlbumIds.clear();
+  setCopyStatus("");
+  showSelectedOnly = false;
+  renderAlbums();
+  updateSelectionSummary();
 });
 $("sort-button").addEventListener("click", () => {
   const nextMode = { random: "alphabetical", alphabetical: "added", added: "random" }[sortMode];
   sortAlbums(nextMode);
 });
-
-function formatDuration(seconds) {
-  if (!seconds && seconds !== 0) return "";
-  const min = Math.floor(seconds / 60);
-  const sec = seconds % 60;
-  return `${min}:${String(sec).padStart(2,"0")}`;
-}
-async function openAlbum(album) {
-  showModal("album-modal");
-  $("album-detail").innerHTML = '<div class="loading">Chargement des informations de l’album…</div>';
-  try {
-    const detail = await window.musicSync.getAlbum(album.id);
-    const cover = await loadCover(album);
-    const songs = Array.isArray(detail.song) ? detail.song : (detail.song ? [detail.song] : []);
-    const wrapper = document.createElement("div");
-    wrapper.className = "detail-layout";
-    const image = document.createElement("img");
-    image.className = "detail-cover";
-    image.alt = "Pochette";
-    if (cover) image.src = cover;
-    else image.src = "";
-    const content = document.createElement("div");
-    const eyebrow = document.createElement("div");
-    eyebrow.className = "eyebrow";
-    eyebrow.textContent = "DÉTAIL DE L'ALBUM";
-    const title = document.createElement("h2");
-    title.className = "detail-title";
-    title.textContent = detail.name || detail.title || "Album sans titre";
-    const artist = document.createElement("div");
-    artist.className = "detail-artist";
-    artist.textContent = detail.artist || album.artist || "Artiste inconnu";
-    const meta = document.createElement("div");
-    meta.className = "detail-meta";
-    meta.textContent = [detail.year, detail.genre, `${songs.length} titres`].filter(Boolean).join(" · ");
-    const list = document.createElement("div");
-    list.className = "track-list";
-    songs.forEach((song, index) => {
-      const row = document.createElement("div");
-      row.className = "track";
-      const num = document.createElement("span"); num.className = "track-number"; num.textContent = String(song.track || index+1).padStart(2,"0");
-      const name = document.createElement("span"); name.className = "track-name"; name.textContent = song.title || "Titre inconnu";
-      const duration = document.createElement("span"); duration.className = "track-duration"; duration.textContent = formatDuration(song.duration);
-      row.append(num,name,duration); list.appendChild(row);
-    });
-    content.append(eyebrow,title,artist,meta,list);
-    wrapper.append(image,content);
-    $("album-detail").replaceChildren(wrapper);
-  } catch (err) {
-    $("album-detail").textContent = `Impossible de charger l'album : ${err.message}`;
-  }
-}
 
 document.addEventListener("keydown", event => {
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
@@ -326,6 +760,5 @@ document.addEventListener("keydown", event => {
   }
   if (event.key === "Escape") {
     closeModal("connect-modal");
-    closeModal("album-modal");
   }
 });
