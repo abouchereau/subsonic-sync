@@ -21,6 +21,9 @@ let localComparableAlbumCount = 0;
 let destinationSpace = null;
 let destinationSelected = false;
 let copyInProgress = false;
+let deletionInProgress = false;
+let coverOperationInProgress = false;
+const selectedLocalAlbumPaths = new Set();
 let destinationSelectionVersion = 0;
 let removableSupports = [];
 let removableSupportSignature = null;
@@ -153,6 +156,7 @@ window.musicSync.getDestination().then(directory => {
   if (destinationSelectionVersion !== startupSelectionVersion) return;
   if (!directory) return;
   destinationSelected = true;
+  $("sort-fat-filesystem").disabled = false;
   const selectionVersion = ++destinationSelectionVersion;
   $("device-path").textContent = directory;
   removableSupportSignature = null;
@@ -187,9 +191,8 @@ function closeModal(id) { $(id).classList.add("hidden"); }
 async function finishConnection(info) {
   connected = true;
   $("status-dot").classList.add("online");
-  $("connection-label").textContent = "Connecté";
-  $("server-label").textContent = `${info.server} · ${info.version}`;
-  $("connection-action").textContent = "Changer de serveur";
+  $("status-dot").title = "Serveur connecté";
+  $("status-dot").setAttribute("aria-label", "Serveur connecté");
   closeModal("connect-modal");
   $("welcome-panel").classList.add("hidden");
   $("library-panel").classList.remove("hidden");
@@ -206,7 +209,6 @@ document.querySelectorAll("[data-close]").forEach(button => {
 $("connect-modal").addEventListener("click", e => {
   if (e.target.id === "connect-modal") closeModal("connect-modal");
 });
-$("connection-action").addEventListener("click", () => showModal("connect-modal"));
 $("settings-button").addEventListener("click", () => showModal("connect-modal"));
 $("welcome-connect").addEventListener("click", () => showModal("connect-modal"));
 
@@ -605,6 +607,8 @@ $("nav-device").addEventListener("click", () => {
 
 async function activateDestination(selectedPath) {
   destinationSelected = true;
+  $("sort-fat-filesystem").disabled = false;
+  selectedLocalAlbumPaths.clear();
   const selectionVersion = ++destinationSelectionVersion;
   setCopyStatus("");
   $("removable-action-status").textContent = "";
@@ -633,8 +637,14 @@ $("choose-device").addEventListener("click", async () => {
   }
 });
 
+$("fatsort-help-button").addEventListener("click", () => showModal("fatsort-help-modal"));
+
 function renderDeviceScanResult(result) {
   localScanResult = result;
+  const selectablePaths = new Set(result.albumFolders.filter(folder => folder.relativePath !== ".").map(folder => folder.relativePath));
+  for (const selectedPath of selectedLocalAlbumPaths) {
+    if (!selectablePaths.has(selectedPath)) selectedLocalAlbumPaths.delete(selectedPath);
+  }
   indexLocalAlbums(result);
   const list = $("device-list");
   list.replaceChildren();
@@ -660,16 +670,134 @@ function renderDeviceScanResult(result) {
       relativePath.textContent = folder.relativePath;
       const tracks = document.createElement("span");
       tracks.className = "device-folder-tracks";
-      tracks.textContent = `${folder.trackCount} titre${folder.trackCount === 1 ? "" : "s"}`;
+      tracks.textContent = folder.trackCount + " titre" + (folder.trackCount === 1 ? "" : "s") + " · " + formatFileSize(Number(folder.sizeBytes) || 0);
+      const checkbox = document.createElement("input");
+      checkbox.className = "device-album-checkbox";
+      checkbox.type = "checkbox";
+      checkbox.checked = selectedLocalAlbumPaths.has(folder.relativePath);
+      checkbox.disabled = copyInProgress || deletionInProgress || coverOperationInProgress || folder.relativePath === ".";
+      if (folder.relativePath === ".") {
+        checkbox.style.visibility = "hidden";
+        checkbox.setAttribute("aria-hidden", "true");
+      }
+      checkbox.setAttribute("aria-label", "Sélectionner l’album " + folder.name);
+      checkbox.addEventListener("change", () => {
+        if (checkbox.checked) selectedLocalAlbumPaths.add(folder.relativePath);
+        else selectedLocalAlbumPaths.delete(folder.relativePath);
+        updateDeviceSelectionActions();
+      });
       details.append(name, relativePath);
-      row.append(details, tracks);
+      row.append(checkbox, details, tracks);
       list.appendChild(row);
     });
   }
   $("device-scan-status").textContent = "Analyse terminée";
   $("device-results").classList.remove("hidden");
+  updateDeviceSelectionActions();
   if (albums.length) renderAlbums();
 }
+
+function updateDeviceSelectionActions() {
+  const selectableCount = localScanResult?.albumFolders.filter(folder => folder.relativePath !== ".").length || 0;
+  const selectedCount = selectedLocalAlbumPaths.size;
+  const selectAllButton = $("select-all-device-albums");
+  const deleteSelectedButton = $("delete-selected-device-albums");
+  const addCoversButton = $("add-selected-covers");
+  if (!selectAllButton || !deleteSelectedButton || !addCoversButton) return;
+  selectAllButton.textContent = selectableCount > 0 && selectedCount === selectableCount ? "Tout désélectionner" : "Tout sélectionner";
+  selectAllButton.disabled = !selectableCount || deletionInProgress || coverOperationInProgress;
+  $("device-selection-count").textContent = String(selectedCount);
+  deleteSelectedButton.disabled = !selectedCount || deletionInProgress || coverOperationInProgress;
+  addCoversButton.disabled = !selectedCount || deletionInProgress || coverOperationInProgress || copyInProgress;
+}
+
+$("select-all-device-albums").addEventListener("click", () => {
+  if (!localScanResult || deletionInProgress || coverOperationInProgress) return;
+  const selectable = localScanResult.albumFolders.filter(folder => folder.relativePath !== ".");
+  const allSelected = selectable.length > 0 && selectable.every(folder => selectedLocalAlbumPaths.has(folder.relativePath));
+  selectedLocalAlbumPaths.clear();
+  if (!allSelected) selectable.forEach(folder => selectedLocalAlbumPaths.add(folder.relativePath));
+  renderDeviceScanResult(localScanResult);
+});
+
+async function deleteSelectedLocalAlbums() {
+  if (copyInProgress || deletionInProgress) return;
+  const selected = (localScanResult?.albumFolders || []).filter(folder => selectedLocalAlbumPaths.has(folder.relativePath));
+  if (!selected.length) return;
+  const names = selected.map(folder => "• " + folder.name + " — " + folder.relativePath).join("\n");
+  const confirmed = window.confirm("Supprimer " + selected.length + " album" + (selected.length === 1 ? "" : "s") + " et tout leur contenu du support ?\n\n" + names + "\n\nCette action est irréversible.");
+  if (!confirmed) return;
+  deletionInProgress = true;
+  updateDeviceSelectionActions();
+  setCopyStatus("Suppression de " + selected.length + " albums…");
+  renderDeviceScanResult(localScanResult);
+  try {
+    const result = await window.musicSync.deleteLocalAlbums(selected.map(folder => folder.relativePath));
+    result.relativePaths.forEach(relativePath => selectedLocalAlbumPaths.delete(relativePath));
+    const refreshed = await analyzeDestination();
+    if (refreshed) {
+      setCopyStatus(result.deletedCount + " album" + (result.deletedCount === 1 ? "" : "s") + " supprimé" + (result.deletedCount === 1 ? "" : "s") + ". Inventaire actualisé.");
+      $("device-scan-status").textContent = "Inventaire actualisé après suppression";
+    } else {
+      setCopyStatus("Albums supprimés, mais l’inventaire n’a pas pu être actualisé.");
+    }
+  } catch (error) {
+    setCopyStatus("Impossible de supprimer la sélection : " + error.message);
+    await analyzeDestination();
+  } finally {
+    deletionInProgress = false;
+    if (localScanResult) renderDeviceScanResult(localScanResult);
+  }
+}
+
+$("delete-selected-device-albums").addEventListener("click", deleteSelectedLocalAlbums);
+
+
+async function completeSelectedLocalCovers() {
+  if (copyInProgress || deletionInProgress || coverOperationInProgress) return;
+  const selected = (localScanResult?.albumFolders || []).filter(folder => selectedLocalAlbumPaths.has(folder.relativePath));
+  if (!selected.length) return;
+  const coverRequests = selected.map(folder => {
+    const parts = folder.relativePath.split(/[\\/]/).filter(Boolean);
+    const localKey = parts.length >= 2
+      ? normalizeAlbumKey(parts[parts.length - 2]) + "::" + normalizeAlbumKey(folder.name)
+      : "";
+    const match = localKey ? albums.find(album =>
+      normalizeAlbumKey(album.artist) + "::" + normalizeAlbumKey(album.name || album.title) === localKey
+    ) : null;
+    return { relativePath: folder.relativePath, subsonicCoverId: connected && match ? String(match.coverArt || match.id) : "" };
+  });
+  coverOperationInProgress = true;
+  updateDeviceSelectionActions();
+  setCopyStatus("Recherche des pochettes pour " + selected.length + " albums…");
+  renderDeviceScanResult(localScanResult);
+  try {
+    const { results } = await window.musicSync.completeLocalAlbumCovers(coverRequests);
+    const added = results.filter(result => ["embedded", "subsonic"].includes(result.status)).length;
+    const existing = results.filter(result => result.status === "existing").length;
+    const missing = results.filter(result => result.status === "missing").length;
+    const errors = results.filter(result => result.status === "error");
+    const sources = [];
+    const embedded = results.filter(result => result.status === "embedded").length;
+    const remote = results.filter(result => result.status === "subsonic").length;
+    if (embedded) sources.push(embedded + " intégrée" + (embedded === 1 ? "" : "s"));
+    if (remote) sources.push(remote + " Subsonic");
+    const details = [added + " ajoutée" + (added === 1 ? "" : "s")];
+    if (sources.length) details.push("dont " + sources.join(" et "));
+    if (existing) details.push(existing + " déjà présente" + (existing === 1 ? "" : "s"));
+    if (missing) details.push(missing + " introuvable" + (missing === 1 ? "" : "s"));
+    if (errors.length) details.push(errors.length + " erreur" + (errors.length === 1 ? "" : "s"));
+    setCopyStatus("Pochettes : " + details.join(" · ") + (errors[0]?.message ? " — " + errors[0].message : ""));
+    await analyzeDestination();
+  } catch (error) {
+    setCopyStatus("Impossible de compléter les pochettes : " + error.message);
+  } finally {
+    coverOperationInProgress = false;
+    if (localScanResult) renderDeviceScanResult(localScanResult);
+  }
+}
+
+$("add-selected-covers").addEventListener("click", completeSelectedLocalCovers);
 
 async function analyzeDestination(selectionVersion = destinationSelectionVersion) {
   if (!destinationSelected) return false;
@@ -688,7 +816,78 @@ async function analyzeDestination(selectionVersion = destinationSelectionVersion
   }
 }
 
+function openCopyProgressModal(albumCount) {
+  copyModalReturnFocus = document.activeElement;
+  $("copy-progress-title").textContent = "Copie en cours";
+  $("copy-progress-album-position").textContent = "Album 0 / " + albumCount;
+  $("copy-progress-percent").textContent = "0 %";
+  $("copy-progress-fill").style.width = "0%";
+  $("copy-progress-track").setAttribute("aria-valuenow", "0");
+  $("copy-progress-album-name").textContent = "Préparation…";
+  $("copy-progress-track-name").textContent = "Préparation du transfert";
+  $("copy-progress-stage").textContent = "Connexion au serveur…";
+  $("copy-progress-modal").classList.remove("hidden");
+  $("app-shell").inert = true;
+  $("copy-progress-modal").querySelector("[role=dialog]").focus();
+}
+
+let lastCopyProgressPercent = 0;
+let copyModalReturnFocus = null;
+function updateCopyProgressModal(progress) {
+  const albumCount = Math.max(1, Number(progress.albumCount) || 1);
+  const albumNumber = Math.min(albumCount, (Number(progress.albumIndex) || 0) + 1);
+  const songCount = Math.max(0, Number(progress.songCount) || 0);
+  let albumFraction = 0;
+  if (["album-copied", "skipped"].includes(progress.stage)) albumFraction = 1;
+  else if (songCount > 0) {
+    const completedSongs = progress.stage === "copied" ? Number(progress.songIndex) || 0 : Number(progress.songIndex) || 0;
+    albumFraction = Math.min(1, Math.max(0, completedSongs / songCount));
+  }
+  const percent = Math.max(lastCopyProgressPercent, Math.round(((albumNumber - 1 + albumFraction) / albumCount) * 100));
+  lastCopyProgressPercent = percent;
+  $("copy-progress-album-position").textContent = "Album " + albumNumber + " / " + albumCount;
+  $("copy-progress-percent").textContent = percent + " %";
+  $("copy-progress-fill").style.width = percent + "%";
+  $("copy-progress-track").setAttribute("aria-valuenow", String(percent));
+  $("copy-progress-album-name").textContent = progress.albumName || "Album en cours";
+
+  if (progress.stage === "copying") {
+    $("copy-progress-track-name").textContent = "Piste " + ((Number(progress.songIndex) || 0) + 1) + " / " + songCount + " · " + (progress.trackName || "Transfert en cours");
+    $("copy-progress-stage").textContent = "Téléchargement et écriture sur le support…";
+  } else if (progress.stage === "copied") {
+    $("copy-progress-track-name").textContent = "Piste transférée · " + (progress.trackName || "");
+    $("copy-progress-stage").textContent = "Album en cours de transfert…";
+  } else if (progress.stage === "skipped") {
+    $("copy-progress-track-name").textContent = "Aucune piste copiée";
+    $("copy-progress-stage").textContent = "Cet album était déjà présent et a été ignoré.";
+  } else if (progress.stage === "album-copied") {
+    $("copy-progress-track-name").textContent = "Toutes les pistes ont été transférées";
+    $("copy-progress-stage").textContent = "Album ajouté au support.";
+  } else if (progress.stage === "error") {
+    $("copy-progress-track-name").textContent = progress.message || "Une erreur est survenue.";
+    $("copy-progress-stage").textContent = "Échec sur cet album; le transfert continue.";
+  }
+}
+
+function completeCopyProgressModal(message) {
+  lastCopyProgressPercent = 100;
+  $("copy-progress-title").textContent = "Transfert terminé";
+  $("copy-progress-percent").textContent = "100 %";
+  $("copy-progress-fill").style.width = "100%";
+  $("copy-progress-track").setAttribute("aria-valuenow", "100");
+  $("copy-progress-track-name").textContent = "Vérification des fichiers sur le support";
+  $("copy-progress-stage").textContent = message;
+}
+
+function closeCopyProgressModal() {
+  $("copy-progress-modal").classList.add("hidden");
+  $("app-shell").inert = false;
+  if (copyModalReturnFocus?.isConnected) copyModalReturnFocus.focus();
+  copyModalReturnFocus = null;
+}
+
 window.musicSync.onCopyProgress(progress => {
+  updateCopyProgressModal(progress);
   const albumPosition = `${progress.albumIndex + 1}/${progress.albumCount}`;
   if (progress.stage === "copying") {
     setCopyStatus(`${albumPosition} · ${progress.albumName} — piste ${progress.songIndex + 1}/${progress.songCount} : ${progress.trackName}`);
@@ -701,11 +900,18 @@ window.musicSync.onCopyProgress(progress => {
   }
 });
 
+window.musicSync.onCoverProgress(progress => {
+  const albumName = String(progress.relativePath || "").split(/[\\/]/).filter(Boolean).pop() || "album";
+  setCopyStatus("Pochette " + progress.index + "/" + progress.count + " · " + albumName);
+});
+
 $("copy-selection-button").addEventListener("click", async () => {
   if (!localScanResult || copyInProgress) return;
   const selected = albums.filter(album => selectedAlbumIds.has(String(album.id)));
   if (!selected.length) return;
   copyInProgress = true;
+  lastCopyProgressPercent = 0;
+  openCopyProgressModal(selected.length);
   setCopyStatus("Préparation de la copie…");
   updateSelectionSummary();
   try {
@@ -716,23 +922,70 @@ $("copy-selection-button").addEventListener("click", async () => {
     })));
     const summary = `${result.albumsCopied} album${result.albumsCopied === 1 ? "" : "s"} copié${result.albumsCopied === 1 ? "" : "s"} · ${result.filesCopied} piste${result.filesCopied === 1 ? "" : "s"} transférée${result.filesCopied === 1 ? "" : "s"} · ${result.albumsSkipped} album${result.albumsSkipped === 1 ? "" : "s"} déjà présent${result.albumsSkipped === 1 ? "" : "s"}`;
     const errorSummary = result.errors.length ? ` · ${result.errors.length} erreur${result.errors.length === 1 ? "" : "s"} : ${result.errors[0].message}` : "";
+    completeCopyProgressModal("Actualisation de l’inventaire…");
     setCopyStatus(`${summary}${errorSummary}`);
     try {
       const refreshed = await analyzeDestination();
       if (refreshed) {
       $("device-scan-status").textContent = "Inventaire actualisé après la copie";
       } else {
+        completeCopyProgressModal("Copie terminée, mais l’inventaire n’a pas pu être actualisé.");
         setCopyStatus(`${summary}${errorSummary} · Copie terminée, mais inventaire non actualisé.`);
       }
     } catch (error) {
+      completeCopyProgressModal("Copie terminée, mais l’inventaire n’a pas pu être actualisé.");
       setCopyStatus(`${summary}${errorSummary} · Copie terminée, mais inventaire non actualisé : ${error.message}`);
     }
   } catch (error) {
+    $("copy-progress-title").textContent = "Copie interrompue";
+    $("copy-progress-track-name").textContent = error.message || "Erreur inattendue";
+    $("copy-progress-stage").textContent = "Le transfert n’a pas pu aboutir.";
     setCopyStatus(`Échec de la copie : ${error.message}`);
   } finally {
     copyInProgress = false;
     updateSelectionSummary();
+    closeCopyProgressModal();
   }
+});
+
+$("sort-fat-filesystem").addEventListener("click", async () => {
+  if (!window.confirm("Le support sera démonté temporairement pour trier les entrées FAT par nom. Ne le retirez pas pendant l’opération. Continuer ?")) return;
+  const button = $("sort-fat-filesystem");
+  button.disabled = true;
+  button.textContent = "Tri en cours…";
+  $("fat-sort-output").classList.remove("hidden");
+  $("fat-sort-output").textContent = "Sortie console :\n";
+  $("fat-sort-output").scrollTop = $("fat-sort-output").scrollHeight;
+  setCopyStatus("Démontage du support et tri FAT… Une demande d’authentification peut apparaître.");
+  try {
+    const result = await window.musicSync.sortFatFilesystem();
+    if (result.sorted) {
+      setCopyStatus("Tri terminé. Le support a été remonté.");
+      await analyzeDestination();
+    } else {
+      setCopyStatus(`Tri impossible : ${result.error}`);
+      if (!result.error.includes("remontage automatique a échoué")) {
+        try { await analyzeDestination(); } catch { /* Report the FATSort failure in the console output. */ }
+      }
+    }
+    refreshRemovableSupports();
+  } catch (error) {
+    $("fat-sort-output").classList.remove("hidden");
+    $("fat-sort-output").textContent = error.message || "Erreur inattendue pendant l’identification du support.";
+    setCopyStatus(`Tri impossible : ${error.message}`);
+    refreshRemovableSupports();
+    try { await analyzeDestination(); } catch { /* The mount may have failed; report the original error. */ }
+  } finally {
+    button.disabled = !destinationSelected;
+    button.textContent = "Trier l’ordre de lecture du support";
+  }
+});
+
+window.musicSync.onFatSortOutput(text => {
+  const output = $("fat-sort-output");
+  output.classList.remove("hidden");
+  output.textContent += text;
+  output.scrollTop = output.scrollHeight;
 });
 
 $("selected-filter-button").addEventListener("click", () => {

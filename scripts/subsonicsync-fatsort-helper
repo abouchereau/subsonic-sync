@@ -1,0 +1,58 @@
+#!/bin/sh
+set -eu
+
+fail() {
+  printf 'SubsonicSync FATSort : %s\n' "$1" >&2
+  exit 1
+}
+
+[ "$(/usr/bin/id -u)" -eq 0 ] || fail "ce helper doit être lancé par PolicyKit avec les droits administrateur."
+[ "$#" -eq 1 ] || fail "usage : subsonicsync-fatsort-helper /dev/PARTITION"
+
+device=$1
+case "$device" in
+  /dev/*) ;;
+  *) fail "chemin de périphérique invalide." ;;
+esac
+[ -b "$device" ] || fail "le périphérique n'existe pas ou n'est pas un périphérique bloc."
+
+device_type=$(/usr/bin/lsblk --nodeps --noheadings --raw --output TYPE -- "$device" 2>/dev/null || true)
+[ "$device_type" = "part" ] || fail "seules les partitions sont autorisées."
+
+filesystem=$(/usr/bin/lsblk --nodeps --noheadings --raw --output FSTYPE -- "$device" 2>/dev/null || true)
+case "$filesystem" in
+  vfat|fat|msdos|exfat) ;;
+  *) fail "le système de fichiers doit être FAT ou exFAT." ;;
+esac
+
+removable=false
+if /usr/bin/lsblk --inverse --noheadings --raw --output RM,TRAN -- "$device" \
+  | /usr/bin/awk '$1 == "1" || $2 == "usb" { found = 1 } END { exit !found }'; then
+  removable=true
+fi
+
+parent=$(/usr/bin/lsblk --nodeps --noheadings --raw --output PKNAME -- "$device" 2>/dev/null || true)
+case "$parent" in
+  mmcblk*)
+    media_type=""
+    if [ -r "/sys/class/block/$parent/device/type" ]; then
+      media_type=$(cat "/sys/class/block/$parent/device/type" 2>/dev/null || true)
+    fi
+    [ "$(printf '%s' "$media_type" | /usr/bin/tr -d '[:space:]')" = "SD" ] && removable=true
+    ;;
+esac
+[ "$removable" = true ] || fail "le périphérique n'a pas été identifié comme un support amovible USB ou une carte SD."
+
+mounted=$(/usr/bin/findmnt --noheadings --raw --source "$device" --output TARGET 2>/dev/null || true)
+[ -z "$mounted" ] || fail "la partition est encore montée ($mounted). Démontez-la avant le tri."
+
+fatsort=""
+for candidate in /usr/bin/fatsort /usr/local/bin/fatsort /usr/sbin/fatsort /usr/local/sbin/fatsort /bin/fatsort /sbin/fatsort; do
+  if [ -x "$candidate" ]; then
+    fatsort=$candidate
+    break
+  fi
+done
+[ -n "$fatsort" ] || fail "fatsort est introuvable. Installez le paquet fatsort."
+
+exec "$fatsort" "$device"

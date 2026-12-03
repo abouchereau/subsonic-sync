@@ -4,7 +4,7 @@ const crypto = require("node:crypto");
 const fs = require("node:fs/promises");
 const { Readable } = require("node:stream");
 const { pipeline } = require("node:stream/promises");
-const { execFile } = require("node:child_process");
+const { execFile, spawn } = require("node:child_process");
 const { promisify } = require("node:util");
 const execFileAsync = promisify(execFile);
 
@@ -12,11 +12,77 @@ let mainWindow;
 let session = null;
 let destinationDirectory = null;
 let copyInProgress = false;
+let deletionInProgress = false;
+let coverInProgress = false;
+let fatSortInProgress = false;
 const audioExtensions = new Set([".aac", ".aif", ".aiff", ".alac", ".ape", ".flac", ".m4a", ".mp3", ".ogg", ".opus", ".wav", ".wma"]);
 
 const credentialsPath = () => path.join(app.getPath("userData"), "server-credentials.json");
 const credentialsKeyPath = () => path.join(app.getPath("userData"), "server-credentials.key");
 const destinationPath = () => path.join(app.getPath("userData"), "local-support.json");
+
+function emitFatSortOutput(text) {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("device:fat-sort-output", text);
+}
+
+function runStreamingCommand(command, args, timeout, onChunk) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+    let stdout = "";
+    let stderr = "";
+    let settled = false;
+    let timedOut = false;
+    let sentCharacters = 0;
+    let forceTimer;
+    const maxOutputCharacters = 2 * 1024 * 1024;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill("SIGTERM");
+      forceTimer = setTimeout(() => child.kill("SIGKILL"), 3000);
+      forceTimer.unref();
+    }, timeout);
+    const finish = (error, code, signal) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      clearTimeout(forceTimer);
+      if (error) {
+        error.stdout = stdout;
+        error.stderr = stderr;
+        reject(error);
+      } else if (timedOut) {
+        const timeoutError = new Error("Délai dépassé pendant l'exécution de la commande.");
+        timeoutError.stdout = stdout;
+        timeoutError.stderr = stderr;
+        reject(timeoutError);
+      } else if (code !== 0) {
+        const commandError = new Error(`La commande s'est terminée avec le code ${code ?? signal ?? "inconnu"}.`);
+        commandError.stdout = stdout;
+        commandError.stderr = stderr;
+        reject(commandError);
+      } else resolve({ stdout, stderr });
+    };
+    const forward = (stream, chunk) => {
+      if (stream === "stdout" && stdout.length < maxOutputCharacters) stdout += chunk.slice(0, maxOutputCharacters - stdout.length);
+      else if (stream === "stderr" && stderr.length < maxOutputCharacters) stderr += chunk.slice(0, maxOutputCharacters - stderr.length);
+      const remaining = maxOutputCharacters - sentCharacters;
+      if (remaining <= 0) return;
+      const visibleChunk = chunk.slice(0, remaining);
+      sentCharacters += visibleChunk.length;
+      onChunk(stream, visibleChunk);
+      if (visibleChunk.length < chunk.length && sentCharacters === maxOutputCharacters) {
+        onChunk("stderr", "\n[sortie tronquée après 2 Mio]\n");
+        sentCharacters++;
+      }
+    };
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", chunk => forward("stdout", chunk));
+    child.stderr.on("data", chunk => forward("stderr", chunk));
+    child.once("error", error => finish(error));
+    child.once("close", (code, signal) => finish(null, code, signal));
+  });
+}
 
 async function saveDestinationDirectory(directory) {
   const userDataDirectory = app.getPath("userData");
@@ -208,7 +274,7 @@ async function apiJson(endpoint, params = {}) {
 }
 
 ipcMain.handle("subsonic:connect", async (_event, credentials) => {
-  if (copyInProgress) throw new Error("Attendez la fin de la copie avant de changer de serveur.");
+  if (copyInProgress || deletionInProgress || coverInProgress || fatSortInProgress) throw new Error("Attendez la fin de l'opération en cours avant de changer de serveur.");
   return connect(credentials);
 });
 
@@ -278,13 +344,13 @@ ipcMain.handle("subsonic:cover", async (_event, coverId, size = 320) => {
 });
 
 ipcMain.handle("subsonic:disconnect", async () => {
-  if (copyInProgress) throw new Error("Attendez la fin de la copie avant de changer de serveur.");
+  if (copyInProgress || deletionInProgress || coverInProgress || fatSortInProgress) throw new Error("Attendez la fin de l'opération en cours avant de changer de serveur.");
   session = null;
   return true;
 });
 
 ipcMain.handle("device:choose-directory", async () => {
-  if (copyInProgress) throw new Error("Attendez la fin de la copie avant de changer de support.");
+  if (copyInProgress || deletionInProgress || coverInProgress || fatSortInProgress) throw new Error("Attendez la fin de l'opération en cours avant de changer de support.");
   const result = await dialog.showOpenDialog(mainWindow, {
     title: "Choisir le dossier du lecteur ou de la carte SD",
     defaultPath: destinationDirectory || undefined,
@@ -338,13 +404,89 @@ async function listRemovableSupports() {
 ipcMain.handle("device:list-removable", listRemovableSupports);
 
 ipcMain.handle("device:use-removable", async (_event, mountPath) => {
-  if (copyInProgress) throw new Error("Attendez la fin de la copie avant de changer de support.");
+  if (copyInProgress || deletionInProgress || coverInProgress || fatSortInProgress) throw new Error("Attendez la fin de l'opération en cours avant de changer de support.");
   const supports = await listRemovableSupports();
   const selected = supports.find(support => support.path === mountPath);
   if (!selected) throw new Error("Ce support amovible n'est plus monté ou n'a pas été détecté.");
   destinationDirectory = selected.path;
   await saveDestinationDirectory(destinationDirectory);
   return destinationDirectory;
+});
+
+ipcMain.handle("device:sort-fat", async () => {
+  if (copyInProgress || deletionInProgress || coverInProgress || fatSortInProgress) {
+    throw new Error("Une opération sur le support est déjà en cours.");
+  }
+  if (process.platform !== "linux") throw new Error("Le tri FAT est disponible uniquement sous Linux.");
+  if (!destinationDirectory) throw new Error("Choisissez d'abord le dossier du lecteur ou de la carte SD.");
+
+  // Resolve the actual mounted partition containing the selected directory. Never accept a device path from the renderer.
+  const resolvedDirectory = await fs.realpath(destinationDirectory);
+  const { stdout } = await execFileAsync("findmnt", ["--json", "--target", resolvedDirectory, "--output", "SOURCE,TARGET,FSTYPE"], {
+    encoding: "utf8", timeout: 5000, maxBuffer: 1024 * 1024
+  });
+  const mount = JSON.parse(stdout).filesystems?.[0];
+  const device = String(mount?.source || "");
+  const mountPoint = String(mount?.target || "");
+  const filesystem = String(mount?.fstype || "").toLowerCase();
+  if (!device.startsWith("/dev/") || !mountPoint || !(resolvedDirectory === mountPoint || resolvedDirectory.startsWith(mountPoint === "/" ? "/" : `${mountPoint}/`))) {
+    throw new Error("Impossible d'identifier de façon sûre la partition du dossier sélectionné.");
+  }
+  if (!["vfat", "fat", "msdos", "exfat"].includes(filesystem)) {
+    throw new Error(`Le système de fichiers ${filesystem || "inconnu"} n'est pas pris en charge par FATSort.`);
+  }
+
+  fatSortInProgress = true;
+  let unmounted = false;
+  let errorMessage = "";
+  const output = [];
+  const run = (label, command, args, timeout) => {
+    const heading = `$ ${label}\n`;
+    output.push(heading);
+    emitFatSortOutput(heading);
+    return runStreamingCommand(command, args, timeout, (stream, chunk) => {
+      const visibleChunk = stream === "stderr" ? `[stderr] ${chunk}` : chunk;
+      output.push(visibleChunk);
+      emitFatSortOutput(visibleChunk);
+    });
+  };
+  const recordFailure = error => {
+    const details = `\n[erreur] ${error.message || "Erreur de commande."}\n`;
+    output.push(details);
+    emitFatSortOutput(details);
+  };
+  try {
+    await run(`udisksctl unmount ${device}`, "udisksctl", ["unmount", "--block-device", device], 120000);
+    unmounted = true;
+    // pkexec lets PolicyKit request an administrator credential; no sudo rule or shell is involved.
+    try {
+      await run(`pkexec /usr/local/libexec/subsonicsync-fatsort-helper ${device}`, "pkexec", ["/usr/local/libexec/subsonicsync-fatsort-helper", device], 10 * 60 * 1000);
+    } catch (error) {
+      recordFailure(error);
+      errorMessage = error.message || "FATSort a échoué.";
+    }
+  } catch (error) {
+    recordFailure(error);
+    errorMessage = error.message || "Le démontage du support a échoué.";
+  } finally {
+    if (unmounted) {
+      try {
+        await run(`udisksctl mount ${device}`, "udisksctl", ["mount", "--block-device", device], 120000);
+      } catch (mountError) {
+        const detail = mountError.stderr?.trim() || mountError.message;
+        recordFailure(mountError);
+        errorMessage = [errorMessage, `Le remontage automatique a échoué : ${detail}`].filter(Boolean).join(" ");
+      }
+    }
+    fatSortInProgress = false;
+  }
+  return {
+    sorted: !errorMessage,
+    error: errorMessage,
+    output: output.join("\n\n") || "Aucune sortie console reçue.",
+    filesystem,
+    mountPoint
+  };
 });
 
 ipcMain.handle("device:get-space", async () => {
@@ -360,7 +502,7 @@ ipcMain.handle("device:get-space", async () => {
 });
 
 ipcMain.handle("device:scan", async () => {
-  if (copyInProgress) throw new Error("Attendez la fin de la copie avant d'analyser le support.");
+  if (copyInProgress || deletionInProgress || coverInProgress || fatSortInProgress) throw new Error("Attendez la fin de l'opération en cours avant d'analyser le support.");
   const scanDirectory = destinationDirectory;
   if (!scanDirectory) throw new Error("Choisissez d'abord le dossier du lecteur ou de la carte SD.");
   const root = await fs.stat(scanDirectory);
@@ -374,12 +516,17 @@ ipcMain.handle("device:scan", async () => {
     const current = directories.pop();
     const entries = await fs.readdir(current.absolutePath, { withFileTypes: true });
     const tracks = entries.filter(entry => entry.isFile() && audioExtensions.has(path.extname(entry.name).toLowerCase()));
+    const directFiles = entries.filter(entry => entry.isFile());
+    const sizeBytes = (await Promise.all(directFiles.map(entry =>
+      fs.stat(path.join(current.absolutePath, entry.name)).then(stats => Number(stats.size))
+    ))).reduce((total, size) => total + size, 0);
 
     if (tracks.length) {
       albumFolders.push({
         name: path.basename(current.absolutePath),
         relativePath: current.relativePath || ".",
-        trackCount: tracks.length
+        trackCount: tracks.length,
+        sizeBytes
       });
       totalTracks += tracks.length;
     }
@@ -395,6 +542,198 @@ ipcMain.handle("device:scan", async () => {
 
   albumFolders.sort((a, b) => a.relativePath.localeCompare(b.relativePath, "fr", { sensitivity: "base" }));
   return { path: scanDirectory, albumFolders, totalTracks };
+});
+
+ipcMain.handle("device:delete-album", async (_event, rawRelativePath) => {
+  if (copyInProgress || deletionInProgress || coverInProgress || fatSortInProgress) throw new Error("Une opération sur le support est déjà en cours.");
+  const rootDirectory = destinationDirectory;
+  if (!rootDirectory) throw new Error("Choisissez d'abord le dossier du lecteur ou de la carte SD.");
+  const relativePath = String(rawRelativePath || "");
+  if (!relativePath || path.isAbsolute(relativePath)) throw new Error("Chemin d'album invalide.");
+  const parts = relativePath.split(/[\\/]/);
+  if (parts.some(part => !part || part === "." || part === "..")) throw new Error("Chemin d'album invalide.");
+
+  deletionInProgress = true;
+  try {
+    const rootRealPath = await fs.realpath(rootDirectory);
+    let currentPath = rootRealPath;
+    for (const part of parts) {
+      currentPath = path.join(currentPath, part);
+      const currentStat = await fs.lstat(currentPath);
+      if (currentStat.isSymbolicLink() || !currentStat.isDirectory()) {
+        throw new Error("Le chemin de l'album n'est plus valide.");
+      }
+    }
+    const relativeFromRoot = path.relative(rootRealPath, currentPath);
+    if (!relativeFromRoot || relativeFromRoot === ".." || relativeFromRoot.startsWith(`..${path.sep}`) || path.isAbsolute(relativeFromRoot)) {
+      throw new Error("La suppression du dossier racine est interdite.");
+    }
+    const entries = await fs.readdir(currentPath, { withFileTypes: true });
+    if (!entries.some(entry => entry.isFile() && audioExtensions.has(path.extname(entry.name).toLowerCase()))) {
+      throw new Error("Ce dossier ne contient plus de fichier audio.");
+    }
+    await fs.rm(currentPath, { recursive: true, force: false });
+    return { deleted: true, relativePath };
+  } finally {
+    deletionInProgress = false;
+  }
+});
+
+ipcMain.handle("device:delete-albums", async (_event, rawRelativePaths) => {
+  if (copyInProgress || deletionInProgress || coverInProgress || fatSortInProgress) throw new Error("Une opération sur le support est déjà en cours.");
+  const rootDirectory = destinationDirectory;
+  if (!rootDirectory) throw new Error("Choisissez d'abord le dossier du lecteur ou de la carte SD.");
+  const requested = Array.isArray(rawRelativePaths) ? rawRelativePaths.slice(0, 500) : [];
+  const relativePaths = [...new Set(requested.map(value => String(value || "")))];
+  if (!relativePaths.length) throw new Error("Sélectionnez au moins un album à supprimer.");
+
+  deletionInProgress = true;
+  try {
+    const rootRealPath = await fs.realpath(rootDirectory);
+    const targets = [];
+    for (const relativePath of relativePaths) {
+      if (!relativePath || path.isAbsolute(relativePath)) throw new Error("Chemin d'album invalide.");
+      const parts = relativePath.split(/[\\/]/);
+      if (parts.some(part => !part || part === "." || part === "..")) throw new Error("Chemin d'album invalide.");
+      let currentPath = rootRealPath;
+      for (const part of parts) {
+        currentPath = path.join(currentPath, part);
+        const currentStat = await fs.lstat(currentPath);
+        if (currentStat.isSymbolicLink() || !currentStat.isDirectory()) throw new Error("Le chemin de l'album n'est plus valide.");
+      }
+      const relativeFromRoot = path.relative(rootRealPath, currentPath);
+      if (!relativeFromRoot || relativeFromRoot === ".." || relativeFromRoot.startsWith(".." + path.sep) || path.isAbsolute(relativeFromRoot)) {
+        throw new Error("La suppression du dossier racine est interdite.");
+      }
+      const entries = await fs.readdir(currentPath, { withFileTypes: true });
+      if (!entries.some(entry => entry.isFile() && audioExtensions.has(path.extname(entry.name).toLowerCase()))) {
+        throw new Error("Ce dossier ne contient plus de fichier audio.");
+      }
+      targets.push({ relativePath, absolutePath: currentPath });
+    }
+    targets.sort((a, b) => b.absolutePath.length - a.absolutePath.length);
+    for (const target of targets) await fs.rm(target.absolutePath, { recursive: true, force: false });
+    return { deletedCount: targets.length, relativePaths: targets.map(target => target.relativePath) };
+  } finally {
+    deletionInProgress = false;
+  }
+});
+
+ipcMain.handle("device:complete-covers", async (_event, rawAlbums) => {
+  if (copyInProgress || deletionInProgress || coverInProgress || fatSortInProgress) throw new Error("Une opération sur le support est déjà en cours.");
+  if (!destinationDirectory) throw new Error("Choisissez d'abord le dossier du lecteur ou de la carte SD.");
+  const requested = Array.isArray(rawAlbums) ? rawAlbums.slice(0, 500) : [];
+  if (!requested.length) throw new Error("Sélectionnez au moins un album.");
+  coverInProgress = true;
+  try {
+    const rootRealPath = await fs.realpath(destinationDirectory);
+    const results = [];
+    for (let itemIndex = 0; itemIndex < requested.length; itemIndex++) {
+      const item = requested[itemIndex];
+      const relativePath = String(item?.relativePath || "");
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send("device:cover-progress", {
+          index: itemIndex + 1,
+          count: requested.length,
+          relativePath
+        });
+      }
+      try {
+        if (!relativePath || path.isAbsolute(relativePath)) throw new Error("Chemin d'album invalide.");
+        const parts = relativePath.split(/[\\/]/);
+        if (parts.some(part => !part || part === "." || part === "..")) throw new Error("Chemin d'album invalide.");
+        let albumDirectory = rootRealPath;
+        for (const part of parts) {
+          albumDirectory = path.join(albumDirectory, part);
+          const stats = await fs.lstat(albumDirectory);
+          if (stats.isSymbolicLink() || !stats.isDirectory()) throw new Error("Le chemin de l'album n'est plus valide.");
+        }
+        const relativeFromRoot = path.relative(rootRealPath, albumDirectory);
+        if (!relativeFromRoot || relativeFromRoot === ".." || relativeFromRoot.startsWith(".." + path.sep) || path.isAbsolute(relativeFromRoot)) {
+          throw new Error("Le dossier racine ne peut pas contenir une pochette d'album.");
+        }
+        const coverPath = path.join(albumDirectory, "cover.jpg");
+        try {
+          const coverStats = await fs.lstat(coverPath);
+          if (!coverStats.isSymbolicLink() && coverStats.isFile()) {
+            results.push({ relativePath, status: "existing" });
+            continue;
+          }
+          throw new Error("Un élément nommé cover.jpg existe déjà et ne peut pas être remplacé.");
+        } catch (error) {
+          if (error.code !== "ENOENT") throw error;
+        }
+        const entries = await fs.readdir(albumDirectory, { withFileTypes: true });
+        const tracks = entries.filter(entry => entry.isFile() && audioExtensions.has(path.extname(entry.name).toLowerCase()));
+        if (!tracks.length) throw new Error("Aucune piste audio trouvée dans ce dossier.");
+        let extracted = false;
+        for (const track of tracks) {
+          const temporaryPath = path.join(albumDirectory, ".subsonicsync-cover-" + crypto.randomUUID() + ".jpg");
+          try {
+            await execFileAsync("ffmpeg", ["-y", "-v", "error", "-i", path.join(albumDirectory, track.name), "-map", "0:v:0", "-frames:v", "1", "-q:v", "2", temporaryPath], {
+              encoding: "utf8", timeout: 30000, maxBuffer: 1024 * 1024
+            });
+            const outputStats = await fs.stat(temporaryPath);
+            if (outputStats.size > 0) {
+              await fs.rename(temporaryPath, coverPath);
+              results.push({ relativePath, status: "embedded" });
+              extracted = true;
+              break;
+            }
+          } catch {
+            // Try the next track; many audio files have no embedded picture.
+          } finally {
+            await fs.rm(temporaryPath, { force: true }).catch(() => {});
+          }
+        }
+        if (extracted) continue;
+        const coverId = String(item?.subsonicCoverId || "");
+        if (!session || !coverId) {
+          results.push({ relativePath, status: "missing" });
+          continue;
+        }
+        try {
+          const coverUrl = apiUrl("getCoverArt", { id: coverId, size: "800" });
+          const response = await fetch(coverUrl, { signal: AbortSignal.timeout(20000) });
+          const contentType = response.headers.get("content-type") || "";
+          if (!response.ok || !contentType.startsWith("image/")) throw new Error("Pochette Subsonic indisponible.");
+          const imageBuffer = Buffer.from(await response.arrayBuffer());
+          if (!imageBuffer.length) throw new Error("Pochette Subsonic vide.");
+          if (contentType.toLowerCase().includes("jpeg") || contentType.toLowerCase().includes("jpg")) {
+            const outputPath = path.join(albumDirectory, ".subsonicsync-cover-" + crypto.randomUUID() + ".jpg");
+            try {
+              await fs.writeFile(outputPath, imageBuffer, { flag: "wx", mode: 0o644 });
+              await fs.rename(outputPath, coverPath);
+            } finally {
+              await fs.rm(outputPath, { force: true }).catch(() => {});
+            }
+          } else {
+            const inputPath = path.join(albumDirectory, ".subsonicsync-cover-" + crypto.randomUUID() + ".input");
+            const outputPath = path.join(albumDirectory, ".subsonicsync-cover-" + crypto.randomUUID() + ".jpg");
+            try {
+              await fs.writeFile(inputPath, imageBuffer, { flag: "wx", mode: 0o600 });
+              await execFileAsync("ffmpeg", ["-y", "-v", "error", "-i", inputPath, "-frames:v", "1", "-q:v", "2", outputPath], {
+                encoding: "utf8", timeout: 30000, maxBuffer: 1024 * 1024
+              });
+              if ((await fs.stat(outputPath)).size === 0) throw new Error("Conversion de la pochette impossible.");
+              await fs.rename(outputPath, coverPath);
+            } finally {
+              await fs.rm(inputPath, { force: true }).catch(() => {});
+              await fs.rm(outputPath, { force: true }).catch(() => {});
+            }
+          }
+          results.push({ relativePath, status: "subsonic" });
+        } catch (error) {
+          results.push({ relativePath, status: "error", message: error.message });
+        }
+      } catch (error) {
+        results.push({ relativePath, status: "error", message: error.message });
+      }
+    }
+    return { results };
+  } finally {
+    coverInProgress = false;
+  }
 });
 
 function normalizeAlbumKey(value) {
@@ -604,7 +943,7 @@ async function copySelectedAlbums(rawAlbums) {
 }
 
 ipcMain.handle("device:copy-selected", async (_event, rawAlbums) => {
-  if (copyInProgress) throw new Error("Une copie est déjà en cours.");
+  if (copyInProgress || deletionInProgress || coverInProgress || fatSortInProgress) throw new Error("Une opération sur le support est déjà en cours.");
   copyInProgress = true;
   try {
     return await copySelectedAlbums(rawAlbums);

@@ -8,30 +8,22 @@
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <div class="app-shell">
+  <div class="app-shell" id="app-shell">
     <aside class="sidebar">
-      <div class="brand"><div class="brand-mark">♫</div><div><strong>SubsonicSync</strong><small>Votre musique, partout</small></div></div>
-      <div class="side-label">BIBLIOTHÈQUE</div>
-      <button class="nav-item active" id="nav-all"><span>▦</span> Tous les albums <b id="album-count">—</b></button>
-      <div class="side-divider"></div>
-      <div class="side-label">LECTEUR</div>
-      <button class="nav-item" id="nav-device"><span>⇩</span> Support local</button>
-      <div class="side-divider"></div>
-      <div class="side-label">CONNEXION</div>
-      <div class="connection-card">
-        <div class="status-line"><span class="status-dot" id="status-dot"></span><strong id="connection-label">Non connecté</strong></div>
-        <small id="server-label">Configurez votre serveur</small>
-        <button class="subtle-button" id="connection-action">Connecter un serveur</button>
-      </div>
+      <div class="brand"><img class="brand-mark" src="favicon.png" alt="Logo SubsonicSync"><div><strong>SubsonicSync</strong><small>Votre musique, partout</small></div></div>
+      <nav class="sidebar-views" aria-label="Vues principales">
+        <button class="nav-item active" id="nav-all"><span>▦</span> Bibliothèque <b id="album-count">—</b></button>
+        <button class="nav-item" id="nav-device"><span>⇩</span> Lecteur local</button>
+      </nav>
       <div class="sidebar-bottom">
-        <div class="mini-note">SUBSONICSYNC <span>V2 EN COURS</span></div>
+        <div class="mini-note">SUBSONICSYNC <span>V3 EN COURS</span></div>
         <small>Analyse et copie des albums sélectionnés.</small>
       </div>
     </aside>
 
     <main class="main-content">
       <header class="topbar">
-        <div><div class="eyebrow">VOTRE COLLECTION</div><h1 id="page-title">Tous les albums</h1></div>
+        <div><h1 id="page-title">Tous les albums</h1></div>
         <div class="top-actions">
           <label class="search-box" id="search-box"><span>⌕</span><input id="search-input" type="search" placeholder="Rechercher un artiste, un album, un titre…" autocomplete="off"><kbd>⌘ K</kbd></label>
           <button class="avatar" id="settings-button" title="Connexion">⚙</button>
@@ -74,8 +66,11 @@
           </div>
           <div class="device-actions">
             <span class="device-scan-status" id="device-scan-status">Aucun dossier choisi</span>
+            <button class="sort-button fat-sort-button" id="sort-fat-filesystem" type="button" disabled>Trier l’ordre de lecture du support</button>
+            <button class="sort-button" id="fatsort-help-button" type="button">Aide et installation</button>
           </div>
           <div class="device-scan-status" id="device-copy-status" aria-live="polite"></div>
+          <pre class="fat-sort-output hidden" id="fat-sort-output" aria-label="Sortie console de FATSort" aria-live="polite"></pre>
         </div>
         <section class="device-storage hidden" id="device-storage" aria-label="Espace du support">
           <div class="device-storage-heading"><div><span class="eyebrow">ESPACE DU SUPPORT</span><strong id="device-space-total">—</strong></div><span id="device-space-usage">—</span></div>
@@ -83,11 +78,14 @@
           <div class="device-storage-legend"><span><i class="device-space-dot used"></i>Occupé <b id="device-space-used">—</b></span><span><i class="device-space-dot free"></i>Libre <b id="device-space-free">—</b></span></div>
         </section>
         <div class="device-results hidden" id="device-results">
-          <div class="device-results-heading"><h3 id="device-result-count">Dossiers audio</h3><span id="device-track-count"></span></div>
+          <div class="device-results-heading">
+            <h3 id="device-result-count">Dossiers audio</h3>
+            <div class="device-selection-actions"><span id="device-track-count"></span><button class="sort-button" id="select-all-device-albums" type="button">Tout sélectionner</button><button class="sort-button" id="add-selected-covers" type="button" disabled>Compléter les pochettes</button><button class="sort-button device-delete-button" id="delete-selected-device-albums" type="button" disabled>Supprimer la sélection <span id="device-selection-count">0</span></button></div>
+          </div>
           <div class="device-list" id="device-list"></div>
         </div>
       </section>
-      <div class="statusbar"><span id="status-message">Prêt</span><span id="status-right">En attente de connexion</span></div>
+      <div class="statusbar"><span id="status-message">Prêt</span><span class="status-right-group"><span class="status-dot" id="status-dot" title="Serveur déconnecté" aria-label="Serveur déconnecté"></span><span id="status-right">En attente de connexion</span></span></div>
     </main>
   </div>
 
@@ -103,6 +101,37 @@
         <button class="primary-button full-button" type="submit" id="connect-submit">Se connecter <span>→</span></button>
       </form>
       <div class="security-note">🔒 Les paramètres sont chiffrés localement. Cette protection ne résiste pas à un programme qui a déjà accès à votre compte utilisateur.</div>
+    </section>
+  </div>
+
+  <div class="modal-backdrop hidden" id="fatsort-help-modal">
+    <section class="modal fatsort-help-modal" role="dialog" aria-modal="true" aria-labelledby="fatsort-help-title">
+      <button class="modal-close" data-close="fatsort-help-modal" aria-label="Fermer">×</button>
+      <div class="modal-icon">↕</div><span class="eyebrow">SUPPORT LOCAL</span>
+      <h2 id="fatsort-help-title">Configurer le tri sans mot de passe</h2>
+      <p class="modal-intro">Un administrateur doit installer une seule fois le helper de SubsonicSync. Ensuite, le tri est autorisé sans demander de mot de passe pour les partitions FAT/exFAT amovibles.</p>
+      <ol class="fatsort-help-steps">
+        <li>Installez le paquet <code>fatsort</code> sur votre distribution.</li>
+        <li>Ouvrez un terminal dans le dossier du projet SubsonicSync et lancez :</li>
+      </ol>
+      <pre class="fatsort-install-command"><code>sudo ./scripts/install-fatsort-helper.sh</code></pre>
+      <p class="fatsort-help-copy">Cette installation ajoute un helper protégé par root et une règle PolicyKit réservée à une session graphique active. Le helper refuse les disques fixes, les partitions montées et les systèmes de fichiers autres que FAT/exFAT.</p>
+      <p class="fatsort-help-copy">Pour désinstaller la configuration :</p>
+      <pre class="fatsort-install-command"><code>sudo ./scripts/install-fatsort-helper.sh --uninstall</code></pre>
+      <p class="fatsort-help-copy">La documentation complète est dans <code>docs/tri-fat-sans-mot-de-passe.md</code>.</p>
+    </section>
+  </div>
+
+  <div class="modal-backdrop hidden copy-progress-backdrop" id="copy-progress-modal">
+    <section class="modal copy-progress-modal" role="dialog" aria-modal="true" aria-labelledby="copy-progress-title" aria-describedby="copy-progress-stage" tabindex="-1">
+      <div class="modal-icon copy-progress-icon">⇩</div>
+      <span class="eyebrow">TRANSFERT VERS LE SUPPORT</span>
+      <h2 id="copy-progress-title">Copie en cours</h2>
+      <p class="copy-progress-intro">Laissez le support connecté pendant le transfert.</p>
+      <div class="copy-progress-overview"><strong id="copy-progress-album-position">Album 0 / 0</strong><span id="copy-progress-percent">0 %</span></div>
+      <div class="copy-progress-track" id="copy-progress-track" role="progressbar" aria-label="Avancement de la copie" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="copy-progress-fill" id="copy-progress-fill"></div></div>
+      <div class="copy-progress-current"><strong id="copy-progress-album-name">Préparation…</strong><span id="copy-progress-track-name">Préparation du transfert</span></div>
+      <div class="copy-progress-stage" id="copy-progress-stage" aria-live="polite">Connexion au serveur…</div>
     </section>
   </div>
 

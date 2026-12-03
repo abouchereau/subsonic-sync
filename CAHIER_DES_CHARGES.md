@@ -51,6 +51,7 @@ La V1 est publiée sous le tag `v1`. Le premier jalon V2 permet de sélectionner
 - [x] Calculer la taille estimée des albums sélectionnés à partir des pistes Subsonic.
 - [x] Comparer la taille sélectionnée à l'espace libre du support.
 - [x] Afficher l'espace total, occupé et libre du support avec une jauge.
+- [x] Proposer le tri de l'ordre des entrées FAT après une copie réussie, avec démontage, authentification PolicyKit et tentative de remontage.
 - [x] Copier les fichiers dans leur format d'origine, sans conversion.
 - [x] Préserver l'organisation artiste / album / morceaux.
 - [x] Détecter les albums déjà présents et les ignorer sans écraser de fichiers.
@@ -59,12 +60,13 @@ La V1 est publiée sous le tag `v1`. Le premier jalon V2 permet de sélectionner
 
 ## V3 — Gérer les albums du support
 
-- [ ] Permettre la suppression manuelle d'un album depuis l'application.
-- [ ] Demander confirmation avant toute suppression.
-- [ ] Limiter la suppression au dossier de l'album choisi.
-- [ ] Actualiser l'inventaire après suppression.
-- [ ] Afficher la taille des albums et l'espace libre du support.
-- [ ] Gérer les pochettes selon l'ordre de priorité défini ci-dessous.
+- [x] Permettre la suppression manuelle d'un album depuis l'application.
+- [x] Demander confirmation avant toute suppression.
+- [x] Limiter la suppression au dossier de l'album choisi.
+- [x] Actualiser l'inventaire après suppression.
+- [x] Afficher la taille des albums et l'espace libre du support.
+- [x] Gérer les pochettes selon l'ordre de priorité défini ci-dessous.
+- [x] Afficher un bouton vert de tri FAT dans Support local, exposer la sortie console en direct et documenter le helper sans mot de passe.
 
 ### Règles des pochettes
 
@@ -89,3 +91,11 @@ Ne conserver qu'une pochette par album lors de l'extraction. Ne jamais modifier 
 - Première version du document : synthèse de la conversation de cadrage et de l'état du projet.
 - Reconnexion locale : stockage chiffré autonome ajouté pour éviter la dépendance au trousseau système.
 - Copie V2 : transfert des pistes Subsonic au format d'origine, dossiers temporaires par album et détection des albums déjà présents.
+- V3 : suppression manuelle d'un dossier d'album depuis l'inventaire, après confirmation, avec validation du chemin dans le processus principal et actualisation de l'inventaire.
+- V3 : sélection de plusieurs dossiers d'album dans l'inventaire, commande Tout sélectionner / Tout désélectionner et suppression groupée avec confirmation unique.
+- V3 : affichage de la taille des fichiers contenus dans chaque dossier d'album et actualisation de l'espace disponible après suppression.
+- V3 : commande de complétion des pochettes sur les albums sélectionnés, en gardant cover.jpg existant, puis en extrayant une image intégrée avec FFmpeg et enfin en récupérant la pochette Subsonic correspondante. Les fichiers audio sont lus sans être modifiés.
+- V3 : commande de complétion des pochettes sur les albums sélectionnés, en gardant `cover.jpg` existant, puis en extrayant une image intégrée avec FFmpeg et enfin en récupérant la pochette Subsonic correspondante. Les fichiers audio sont lus sans être modifiés.
+- V3 : ajout du tri FATSort après copie, sur la partition identifiée par le dossier de destination, avec démontage/remontage via UDisks et élévation via PolicyKit.
+- V3 : ajout d'un helper système limité aux partitions FAT/exFAT amovibles, installable par l'administrateur une fois pour autoriser le tri sans demande de mot de passe ; documentation ajoutée au projet et dans l'application.
+- V3 : ajout du tri FATSort après copie, sur la partition identifiée par le dossier de destination, avec démontage/remontage via UDisks et élévation via PolicyKit.
