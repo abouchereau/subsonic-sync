@@ -6,7 +6,7 @@
   "scripts": {
     "start": "electron .",
     "prebuild:linux": "node -e \"if (Number(process.versions.node.split('.')[0]) < 20) { console.error('Le build AppImage nécessite Node.js 20 ou plus récent.'); process.exit(1); }\"",
-    "build:linux": "electron-builder --linux AppImage"
+    "build:linux": "electron-builder --linux AppImage --publish never"
   },
   "engines": {
     "node": ">=20"

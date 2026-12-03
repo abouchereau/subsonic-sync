@@ -25,7 +25,7 @@ npm ci
 npm run build:linux
 ```
 
-Le script vérifie que Node.js 20 ou plus récent est utilisé. Si `node --version` affiche une version antérieure, basculer vers Node.js 20 LTS puis réinstaller les dépendances avec `npm ci` avant de lancer le build.
+Le script vérifie que Node.js 20 ou plus récent est utilisé. Si `node --version` affiche une version antérieure, basculer vers Node.js 20 LTS puis réinstaller les dépendances avec `npm ci` avant de lancer le build. Le build ne publie pas lui-même sur GitHub ; le workflow de release s’en charge après la génération de l’AppImage.
 
 Pour publier une version sur GitHub, pousser un tag de version, par exemple :
 
