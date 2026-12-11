@@ -35,3 +35,4 @@
 .status-right-group{display:inline-flex;align-items:center;gap:8px}
 .status-right-group .status-dot{width:9px;height:9px;background:#777d8c;border-radius:50%;flex:none}
 .status-right-group .status-dot.online{background:#63d6a0;box-shadow:0 0 10px #63d6a099}
+.copy-log-toggle{align-self:flex-start;border:0;background:transparent;color:#b9afff;padding:5px 0;font:600 11px 'DM Sans';cursor:pointer}.copy-log{max-height:150px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0 0;padding:10px;border:1px solid #343743;border-radius:7px;background:#101117;color:#c5c8d2;font:11px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace}

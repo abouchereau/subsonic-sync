@@ -798,7 +798,7 @@ async function copySelectedAlbums(rawAlbums) {
       });
     }
   }
-  const result = { albumsCopied: 0, albumsSkipped: 0, filesCopied: 0, filesSkipped: 0, errors: [] };
+  const result = { albumsCopied: 0, albumsSkipped: 0, filesCopied: 0, filesSkipped: 0, duplicateSongsSkipped: 0, errors: [] };
   for (let albumIndex = 0; albumIndex < albums.length; albumIndex++) {
     const requestedAlbum = albums[albumIndex];
     let detail;
@@ -814,7 +814,20 @@ async function copySelectedAlbums(rawAlbums) {
     const albumName = detail.name || detail.title || requestedAlbum.name;
     const albumKey = `${normalizeAlbumKey(artist)}::${normalizeAlbumKey(albumName)}`;
     const existing = existingFolders.find(folder => folder.key === albumKey);
-    const songs = Array.isArray(detail.song) ? detail.song : (detail.song ? [detail.song] : []);
+    const rawSongs = Array.isArray(detail.song) ? detail.song : (detail.song ? [detail.song] : []);
+    const seenSongIds = new Set();
+    const songs = rawSongs.filter(song => {
+      if (!song || song.id == null) return true;
+      const id = String(song.id);
+      if (seenSongIds.has(id)) return false;
+      seenSongIds.add(id);
+      return true;
+    });
+    const duplicateSongCount = rawSongs.length - songs.length;
+    result.duplicateSongsSkipped += duplicateSongCount;
+    if (duplicateSongCount) {
+      emitCopyProgress({ albumIndex, albumCount: albums.length, albumName, stage: "info", message: `${duplicateSongCount} entrée${duplicateSongCount === 1 ? " répétée" : "s répétées"} avec le même identifiant Subsonic ignorée${duplicateSongCount === 1 ? "" : "s"}.` });
+    }
     if (existing) {
       result.albumsSkipped++;
       result.filesSkipped += songs.length;
@@ -840,6 +853,7 @@ async function copySelectedAlbums(rawAlbums) {
     const relativeFinal = path.relative(targetDirectory, finalDirectory);
     if (path.isAbsolute(relativeFinal) || relativeFinal === ".." || relativeFinal.startsWith(`..${path.sep}`)) {
       result.errors.push({ album: albumName, message: "Chemin d'album invalide." });
+      emitCopyProgress({ albumIndex, albumCount: albums.length, albumName, stage: "error", message: "Chemin d'album invalide." });
       continue;
     }
     let targetExists = false;
@@ -869,6 +883,7 @@ async function copySelectedAlbums(rawAlbums) {
     let albumFailed = false;
     let albumFilesCopied = 0;
     let albumBytesCopied = 0;
+    const usedFileNames = new Set();
     for (let songIndex = 0; songIndex < songs.length; songIndex++) {
       const song = songs[songIndex];
       const extension = String(song.suffix || "").toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -880,7 +895,18 @@ async function copySelectedAlbums(rawAlbums) {
       }
       const trackNumber = Number(song.track) || songIndex + 1;
       const discNumber = Number(song.discNumber) || 1;
-      const fileName = `${String(discNumber).padStart(2, "0")}-${String(trackNumber).padStart(2, "0")} - ${safePathSegment(song.title, `Piste ${trackNumber}`)}.${extension}`;
+      const baseFileName = `${String(discNumber).padStart(2, "0")}-${String(trackNumber).padStart(2, "0")} - ${safePathSegment(song.title, `Piste ${trackNumber}`)}`;
+      let fileName = `${baseFileName}.${extension}`;
+      const fileNameKey = value => value.normalize("NFD").toLocaleLowerCase("fr");
+      let collisionIndex = 2;
+      while (usedFileNames.has(fileNameKey(fileName))) {
+        fileName = `${baseFileName} (${collisionIndex++}).${extension}`;
+      }
+      const hadNameCollision = fileName !== `${baseFileName}.${extension}`;
+      usedFileNames.add(fileNameKey(fileName));
+      if (hadNameCollision) {
+        emitCopyProgress({ albumIndex, albumCount: albums.length, albumName, songIndex, songCount: songs.length, trackName: song.title || fileName, stage: "info", message: `Nom de fichier déjà utilisé ; cette piste sera enregistrée sous « ${fileName} ».` });
+      }
       const outputPath = path.join(stagingDirectory, fileName);
       emitCopyProgress({ albumIndex, albumCount: albums.length, albumName, songIndex, songCount: songs.length, trackName: song.title || fileName, stage: "copying" });
       let outputCreated = false;
@@ -909,6 +935,7 @@ async function copySelectedAlbums(rawAlbums) {
       } catch (error) {
         if (outputCreated) await fs.rm(outputPath, { force: true }).catch(() => {});
         result.errors.push({ album: albumName, track: song.title || fileName, message: error.message });
+        emitCopyProgress({ albumIndex, albumCount: albums.length, albumName, songIndex, songCount: songs.length, trackName: song.title || fileName, stage: "error", message: error.message });
         albumFailed = true;
         break;
       }

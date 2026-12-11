@@ -16,7 +16,7 @@ La vue du support local affiche les supports détectés, l'espace disponible et 
 
 ## Version et système pris en charge
 
-La version actuelle est **1.0.0**. Les mentions V1, V2 et V3 correspondaient à des étapes de développement ; elles ne désignent pas des versions de l'application à installer.
+La version actuelle est **1.0.1**. Les mentions V1, V2 et V3 correspondaient à des étapes de développement ; elles ne désignent pas des versions de l'application à installer.
 
 SubsonicSync fonctionne actuellement sous **Linux**. Le support de Windows pourra être étudié plus tard.
 

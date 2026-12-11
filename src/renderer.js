@@ -816,7 +816,26 @@ async function analyzeDestination(selectionVersion = destinationSelectionVersion
   }
 }
 
+function resetCopyLog() {
+  $("copy-log").textContent = "";
+  $("copy-log").classList.add("hidden");
+  $("copy-log-toggle").classList.add("hidden");
+  $("copy-log-toggle").textContent = "Afficher les logs de copie";
+}
+function appendCopyLog(message) {
+  const log = $("copy-log");
+  log.textContent += (log.textContent ? "\n" : "") + `[${new Date().toLocaleTimeString()}] ${message}`;
+  $("copy-log-toggle").classList.remove("hidden");
+  log.scrollTop = log.scrollHeight;
+}
+$("copy-log-toggle").addEventListener("click", () => {
+  const log = $("copy-log");
+  const visible = log.classList.toggle("hidden") === false;
+  $("copy-log-toggle").textContent = visible ? "Masquer les logs de copie" : "Afficher les logs de copie";
+});
+
 function openCopyProgressModal(albumCount) {
+  resetCopyLog();
   copyModalReturnFocus = document.activeElement;
   $("copy-progress-title").textContent = "Copie en cours";
   $("copy-progress-album-position").textContent = "Album 0 / " + albumCount;
@@ -854,18 +873,25 @@ function updateCopyProgressModal(progress) {
   if (progress.stage === "copying") {
     $("copy-progress-track-name").textContent = "Piste " + ((Number(progress.songIndex) || 0) + 1) + " / " + songCount + " · " + (progress.trackName || "Transfert en cours");
     $("copy-progress-stage").textContent = "Téléchargement et écriture sur le support…";
+    appendCopyLog(`${progress.albumName} · piste ${Number(progress.songIndex) + 1}/${songCount} : ${progress.trackName} — transfert démarré`);
   } else if (progress.stage === "copied") {
     $("copy-progress-track-name").textContent = "Piste transférée · " + (progress.trackName || "");
     $("copy-progress-stage").textContent = "Album en cours de transfert…";
+    appendCopyLog(`${progress.albumName} · ${progress.trackName} — piste copiée`);
   } else if (progress.stage === "skipped") {
     $("copy-progress-track-name").textContent = "Aucune piste copiée";
     $("copy-progress-stage").textContent = "Cet album était déjà présent et a été ignoré.";
+    appendCopyLog(`${progress.albumName} — ignoré : déjà présent`);
   } else if (progress.stage === "album-copied") {
     $("copy-progress-track-name").textContent = "Toutes les pistes ont été transférées";
     $("copy-progress-stage").textContent = "Album ajouté au support.";
+    appendCopyLog(`${progress.albumName} — album copié`);
   } else if (progress.stage === "error") {
     $("copy-progress-track-name").textContent = progress.message || "Une erreur est survenue.";
     $("copy-progress-stage").textContent = "Échec sur cet album; le transfert continue.";
+    appendCopyLog(`${progress.albumName}${progress.trackName ? ` · ${progress.trackName}` : ""} — ERREUR : ${progress.message || "Erreur inconnue"}`);
+  } else if (progress.stage === "info") {
+    appendCopyLog(`${progress.albumName} — INFO : ${progress.message}`);
   }
 }
 
@@ -920,7 +946,8 @@ $("copy-selection-button").addEventListener("click", async () => {
       name: album.name || album.title,
       artist: album.artist
     })));
-    const summary = `${result.albumsCopied} album${result.albumsCopied === 1 ? "" : "s"} copié${result.albumsCopied === 1 ? "" : "s"} · ${result.filesCopied} piste${result.filesCopied === 1 ? "" : "s"} transférée${result.filesCopied === 1 ? "" : "s"} · ${result.albumsSkipped} album${result.albumsSkipped === 1 ? "" : "s"} déjà présent${result.albumsSkipped === 1 ? "" : "s"}`;
+    const duplicateSummary = result.duplicateSongsSkipped ? ` · ${result.duplicateSongsSkipped} entrée${result.duplicateSongsSkipped === 1 ? " répétée" : "s répétées"} ignorée${result.duplicateSongsSkipped === 1 ? "" : "s"}` : "";
+    const summary = `${result.albumsCopied} album${result.albumsCopied === 1 ? "" : "s"} copié${result.albumsCopied === 1 ? "" : "s"} · ${result.filesCopied} piste${result.filesCopied === 1 ? "" : "s"} transférée${result.filesCopied === 1 ? "" : "s"} · ${result.albumsSkipped} album${result.albumsSkipped === 1 ? "" : "s"} déjà présent${result.albumsSkipped === 1 ? "" : "s"}${duplicateSummary}`;
     const errorSummary = result.errors.length ? ` · ${result.errors.length} erreur${result.errors.length === 1 ? "" : "s"} : ${result.errors[0].message}` : "";
     completeCopyProgressModal("Actualisation de l’inventaire…");
     setCopyStatus(`${summary}${errorSummary}`);
@@ -937,6 +964,7 @@ $("copy-selection-button").addEventListener("click", async () => {
       setCopyStatus(`${summary}${errorSummary} · Copie terminée, mais inventaire non actualisé : ${error.message}`);
     }
   } catch (error) {
+    appendCopyLog(`Copie interrompue — ERREUR : ${error.message || "Erreur inattendue"}`);
     $("copy-progress-title").textContent = "Copie interrompue";
     $("copy-progress-track-name").textContent = error.message || "Erreur inattendue";
     $("copy-progress-stage").textContent = "Le transfert n’a pas pu aboutir.";
